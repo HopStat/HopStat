@@ -58,14 +58,9 @@ func morePreferred(a, b pathPreference) bool {
 	// that separates ADD-PATH copies from the same route reflector — they share neighbour
 	// and cluster list, and only the originator (the RR client that injected the route)
 	// differs. Consulting our own table age here would pick the older copy and disagree
-	// with the router.
-	if a.originator != b.originator {
-		if a.originator == "" {
-			return true
-		}
-		if b.originator == "" {
-			return false
-		}
+	// with the router. Skipped when either side lacks an originator so a cluster-only
+	// path falls through to cluster length / next hop instead.
+	if a.originator != "" && b.originator != "" && a.originator != b.originator {
 		return a.originator < b.originator
 	}
 	// RFC 4456: the shorter cluster list wins.

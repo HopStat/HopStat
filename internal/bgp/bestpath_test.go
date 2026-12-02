@@ -316,3 +316,24 @@ func TestOriginatorOutranksAgeForReflectedPaths(t *testing.T) {
 		t.Fatal("comparison must not be symmetric here")
 	}
 }
+
+// When only one path carries ORIGINATOR_ID, skip that step and settle on next hop.
+func TestMissingOriginatorFallsThroughToNextHop(t *testing.T) {
+	entries := entriesFor("217.69.166.0/24",
+		&domain.BGPRouteEntry{
+			ASPath: "", Origin: "IGP", LocalPref: "100",
+			NextHop: "10.0.3.2", NeighborIP: "10.4.4.221",
+			OriginatorID: "95.130.168.14", ClusterList: []string{"10.4.4.221"},
+		},
+		&domain.BGPRouteEntry{
+			ASPath: "", Origin: "IGP", LocalPref: "100",
+			NextHop: "10.0.1.2", NeighborIP: "10.4.4.221",
+			ClusterList: []string{"10.4.4.221"},
+		},
+	)
+	ensureBestAmongEntries(entries)
+	best := bestOf(entries)
+	if best == nil || best.NextHop != "10.0.1.2" {
+		t.Fatalf("best = %+v, want lower next hop when originator is missing on one side", best)
+	}
+}
