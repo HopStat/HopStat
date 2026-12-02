@@ -271,3 +271,48 @@ func TestReflectionOutranksAge(t *testing.T) {
 		t.Fatal("comparison must not be symmetric here")
 	}
 }
+
+// The live BURSA case for 217.69.166.0/24: two ADD-PATH copies from the same RR, same
+// cluster list, empty AS path. The older copy (14m, higher originator) was starred because
+// age was consulted before ORIGINATOR_ID; the router picks the lower originator.
+func TestEnsureBestAmongEntriesPrefersLowerOriginatorOverAge(t *testing.T) {
+	entries := entriesFor("217.69.166.0/24",
+		&domain.BGPRouteEntry{
+			ASPath: "", Origin: "IGP", LocalPref: "100",
+			NextHop: "10.0.3.2", NeighborIP: "10.4.4.221", AgeSeconds: 14*60 + 12,
+			OriginatorID: "95.130.168.14", ClusterList: []string{"10.4.4.221"},
+		},
+		&domain.BGPRouteEntry{
+			ASPath: "", Origin: "IGP", LocalPref: "100",
+			NextHop: "10.0.1.2", NeighborIP: "10.4.4.221", AgeSeconds: 10 * 60,
+			OriginatorID: "10.4.4.10", ClusterList: []string{"10.4.4.221"},
+		},
+	)
+
+	ensureBestAmongEntries(entries)
+
+	best := bestOf(entries)
+	if best == nil || best.OriginatorID != "10.4.4.10" {
+		t.Fatalf("best = %+v, want the lower originator (newer path)", best)
+	}
+	if entries[0].Best {
+		t.Fatal("the older higher-originator path must not keep the star")
+	}
+}
+
+func TestOriginatorOutranksAgeForReflectedPaths(t *testing.T) {
+	olderHigh := pathPreference{
+		localPref: 100, reflected: true, originator: addressKey("95.130.168.14"),
+		clusterLen: 1, ageSec: 900, nextHop: addressKey("10.0.3.2"),
+	}
+	newerLow := pathPreference{
+		localPref: 100, reflected: true, originator: addressKey("10.4.4.10"),
+		clusterLen: 1, ageSec: 600, nextHop: addressKey("10.0.1.2"),
+	}
+	if !morePreferred(newerLow, olderHigh) {
+		t.Fatal("lower originator must win even when newer")
+	}
+	if morePreferred(olderHigh, newerLow) {
+		t.Fatal("comparison must not be symmetric here")
+	}
+}

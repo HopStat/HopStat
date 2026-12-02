@@ -72,7 +72,8 @@ func TestLookupPathDetailsReportsWhatArrived(t *testing.T) {
 	if !strings.Contains(joined, "204457") || !strings.Contains(joined, "LocalPref") {
 		t.Fatalf("attributes = %v", details[0].Attributes)
 	}
-	// No best-path selection is applied here — the flag is whatever GoBGP said.
+	// Best follows the same decision process as the looking-glass result (here the lower
+	// next hop on equal attributes), not GoBGP's raw speaker flag.
 	if !details[0].Best || details[1].Best {
 		t.Fatalf("best flags = %v, %v", details[0].Best, details[1].Best)
 	}

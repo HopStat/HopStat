@@ -17,9 +17,9 @@ interface Props {
 }
 
 /**
- * Shows the paths behind a prefix exactly as they reached us — ADD-PATH identifier, every
- * attribute, no best-path selection — so what HopStat displays can be checked against what
- * the router advertised.
+ * Shows the paths behind a prefix exactly as they reached us — ADD-PATH identifier and every
+ * attribute — so what HopStat displays can be checked against what the neighbour advertised.
+ * Best uses the same decision process as the looking-glass result (not GoBGP's raw flag).
  */
 export function BGPPathLookup({ nodes }: Props) {
   const { t } = useI18n()

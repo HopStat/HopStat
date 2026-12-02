@@ -68,6 +68,7 @@ type BGPSessionStatus struct {
 // BGPPathDetail is one path exactly as it reached us, for the admin lookup tool. It keeps
 // the fields the normal result drops — the ADD-PATH identifier and the full attribute set —
 // so a disagreement with the router can be diagnosed from what was actually advertised.
+// Best matches the looking-glass decision process for the same set of paths.
 type BGPPathDetail struct {
 	Prefix      string   `json:"prefix"`
 	NeighborIP  string   `json:"neighbor_ip"`

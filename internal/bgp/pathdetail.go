@@ -13,9 +13,11 @@ import (
 	"github.com/HopStat/HopStat/internal/target"
 )
 
-// LookupPathDetails returns every path for a prefix without the interpretation the normal
-// result applies: no best-path selection, no default-route synthesis, no local AS
-// prepending. It answers "what did the neighbour actually send us".
+// LookupPathDetails returns every path for a prefix without default-route synthesis or
+// local AS prepending: ADD-PATH identifiers and the full attribute set stay intact. The
+// Best flag is the same decision the looking-glass result uses — GoBGP's own Best is not
+// authoritative once ADD-PATH has several iBGP copies from one neighbour (same peer id,
+// same address; age is skipped for iBGP), so leaving it raw starred the wrong path.
 func (m *SessionManager) LookupPathDetails(
 	ctx context.Context,
 	nodeID int64,
@@ -44,7 +46,11 @@ func (m *SessionManager) LookupPathDetails(
 		nodeIPs = m.neighborIPsForNode(nodeID)
 	}
 
-	details := []domain.BGPPathDetail{}
+	type pathPair struct {
+		path  *api.Path
+		entry *domain.BGPRouteEntry
+	}
+	var pairs []pathPair
 	list := m.bgpServer.ListPath
 	if lookupListPathHook != nil {
 		list = lookupListPathHook
@@ -60,11 +66,22 @@ func (m *SessionManager) LookupPathDetails(
 					continue
 				}
 			}
-			details = append(details, m.pathToDetail(path, dst.Prefix, nodeNameForNeighbor))
+			pairs = append(pairs, pathPair{path: path, entry: m.pathToRouteEntry(path, dst.Prefix)})
 		}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bgp path lookup: %w", err)
+	}
+
+	entries := make([]*domain.BGPRouteEntry, len(pairs))
+	for i := range pairs {
+		entries[i] = pairs[i].entry
+	}
+	ensureBestAmongEntries(entries)
+
+	details := make([]domain.BGPPathDetail, 0, len(pairs))
+	for _, p := range pairs {
+		details = append(details, m.pathToDetail(p.path, p.entry, nodeNameForNeighbor))
 	}
 	return details, nil
 }
@@ -86,9 +103,7 @@ func familyForPrefix(prefix string) (*api.Family, error) {
 	return &api.Family{Afi: api.Family_AFI_IP, Safi: api.Family_SAFI_UNICAST}, nil
 }
 
-func (m *SessionManager) pathToDetail(path *api.Path, prefix string, nodeNameForNeighbor func(string) string) domain.BGPPathDetail {
-	entry := m.pathToRouteEntry(path, prefix)
-
+func (m *SessionManager) pathToDetail(path *api.Path, entry *domain.BGPRouteEntry, nodeNameForNeighbor func(string) string) domain.BGPPathDetail {
 	detail := domain.BGPPathDetail{
 		Prefix:      entry.Prefix,
 		NeighborIP:  entry.NeighborIP,

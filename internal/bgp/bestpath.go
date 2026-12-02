@@ -17,6 +17,7 @@ type pathPreference struct {
 	origin     int
 	med        uint32
 	reflected  bool
+	originator string
 	clusterLen int
 	ageSec     int64
 	nextHop    string
@@ -30,10 +31,10 @@ const defaultLocalPref = 100
 // morePreferred reports whether a wins the BGP decision process against b.
 //
 // Evaluated from what a received path actually carries: local preference, AS path length,
-// origin, MED, whether the advertiser learned it externally or by reflection, and cluster
-// list length. The IGP metric to the next hop is the one real step we can never see. What
-// follows that is chosen for determinism rather than fidelity — the same query must not
-// flip its answer between refreshes.
+// origin, MED, whether the advertiser learned it externally or by reflection, originator
+// id and cluster list (RFC 4456). The IGP metric to the next hop is the one real step we
+// can never see. What follows that is chosen for determinism rather than fidelity — the
+// same query must not flip its answer between refreshes.
 func morePreferred(a, b pathPreference) bool {
 	if a.localPref != b.localPref {
 		return a.localPref > b.localPref
@@ -53,15 +54,30 @@ func morePreferred(a, b pathPreference) bool {
 	if a.reflected != b.reflected {
 		return !a.reflected
 	}
-	// RFC 4456: the shorter cluster list wins. Placed ahead of age because the age we hold
-	// is our own, and resets with the session.
+	// RFC 4456: among reflected paths, the lowest ORIGINATOR_ID wins. This is the step
+	// that separates ADD-PATH copies from the same route reflector — they share neighbour
+	// and cluster list, and only the originator (the RR client that injected the route)
+	// differs. Consulting our own table age here would pick the older copy and disagree
+	// with the router.
+	if a.originator != b.originator {
+		if a.originator == "" {
+			return true
+		}
+		if b.originator == "" {
+			return false
+		}
+		return a.originator < b.originator
+	}
+	// RFC 4456: the shorter cluster list wins.
 	if a.clusterLen != b.clusterLen {
 		return a.clusterLen < b.clusterLen
 	}
-	// An established path is preferred over a fresher one, so the choice does not flap.
-	// Note this is the age in our own table, which resets whenever the session does — it
-	// only separates paths learned at genuinely different times.
-	if a.ageSec != b.ageSec {
+	// Prefer an established path over a fresher one — but only for paths that were not
+	// reflected. GoBGP itself skips age for iBGP; for RR ADD-PATH the age in our table is
+	// when we learned each copy, not when the router selected it, so using it here stars
+	// the wrong path (the live BURSA 217.69.166.0/24 case: a 14m reflected copy beat a
+	// 10m one with a lower originator).
+	if !a.reflected && !b.reflected && a.ageSec != b.ageSec {
 		return a.ageSec > b.ageSec
 	}
 	// Everything the protocol lets us compare is equal at this point. BGP carries no
@@ -109,12 +125,17 @@ func parseUintOr(raw string, fallback uint32) uint32 {
 }
 
 func entryPreference(e *domain.BGPRouteEntry) pathPreference {
+	originator := ""
+	if e.OriginatorID != "" {
+		originator = addressKey(e.OriginatorID)
+	}
 	return pathPreference{
 		localPref:  parseUintOr(e.LocalPref, defaultLocalPref),
 		asPathLen:  len(parseASPath(e.ASPath)),
 		origin:     originRank(e.Origin),
 		med:        parseUintOr(e.MED, 0),
 		reflected:  e.OriginatorID != "" || len(e.ClusterList) > 0,
+		originator: originator,
 		clusterLen: len(e.ClusterList),
 		ageSec:     e.AgeSeconds,
 		nextHop:    addressKey(e.NextHop),
