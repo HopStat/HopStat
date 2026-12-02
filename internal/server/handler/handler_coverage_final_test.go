@@ -1962,7 +1962,16 @@ func TestTestNode_DriverCreateError(t *testing.T) {
 func TestSubmitQuery_TracerouteStreamingPaths(t *testing.T) {
 	db := setupDB(t)
 	cfg := testConfig()
-	g := geo.New("", "")
+	// Local ASN blocks so hop enrichment hits MaxMind CSV instead of live Cymru DNS.
+	dir := t.TempDir()
+	blocksPath := filepath.Join(dir, "GeoLite2-ASN-Blocks-IPv4.csv")
+	if err := os.WriteFile(blocksPath, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
+1.1.1.0/24,,,,0,0,13335,CLOUDFLARENET
+8.8.8.0/24,,,,0,0,15169,GOOGLE
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	g := geo.New(filepath.Join(dir, "GeoLite2-ASN.mmdb"), "")
 	nodeRepo := repo.NewNodeRepo(db, "")
 	node, _ := nodeRepo.Create(context.Background(), &domain.Node{
 		Name: "n", Type: domain.NodeTypeStandalone, Active: true,
@@ -1987,7 +1996,10 @@ func TestSubmitQuery_TracerouteStreamingPaths(t *testing.T) {
 		return &domain.QueryResult{Status: domain.StatusDone, Raw: "done"}, nil
 	}
 	t.Cleanup(func() {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+		}
 		handlerEngineExecute = prev
 		submitQueryAsyncDone = prevDone
 	})
@@ -1999,9 +2011,10 @@ func TestSubmitQuery_TracerouteStreamingPaths(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
+	// Generous deadline: async path does hop enrichment + audit under -race.
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("submit query async timeout")
 	}
 }

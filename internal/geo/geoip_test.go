@@ -113,6 +113,16 @@ func TestGeoIPDBLookupASByNumberUsesMaxMindIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Stub Team Cymru DNS so country merge does not depend on live network in CI.
+	old := lookupASNTXT
+	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
+		if name != "AS9121.asn.cymru.com" {
+			return nil, nil
+		}
+		return []string{"9121 | TR | ripencc | 2007-07-04 | TTNet A.S., TR"}, nil
+	}
+	t.Cleanup(func() { lookupASNTXT = old })
+
 	g := New(filepath.Join(dir, "missing.mmdb"), "")
 	g.asnPath = filepath.Join(dir, "missing.mmdb")
 	g.reloadASNIndex()
