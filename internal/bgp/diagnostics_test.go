@@ -227,10 +227,11 @@ func TestStuckStateHint(t *testing.T) {
 
 func TestLogStuckSessions(t *testing.T) {
 	mgr, ctx := startTestManager(t, config.BGPConfig{LocalAS: 65000, RouterID: "127.0.0.1"})
-	if err := mgr.AddNeighbor(testNeighbor(50, 1, "127.0.0.1")); err != nil {
-		t.Fatalf("AddNeighbor: %v", err)
-	}
+	// Register the entry directly. AddNeighbor creates a gobgp peer whose state events run on
+	// the watcher goroutine and reset stateSince while the test is running; on a slow CI runner
+	// that reset landed after the test set it and the session was skipped as recently changed.
 	mgr.mu.Lock()
+	mgr.neighbors[50] = &neighborEntry{neighbor: testNeighbor(50, 1, "127.0.0.1"), neighborIP: "127.0.0.1"}
 	mgr.states[50] = domain.BGPSessionActive
 	mgr.stateSince = map[int64]time.Time{50: time.Now().Add(-2 * time.Minute)}
 	mgr.mu.Unlock()
