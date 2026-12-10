@@ -410,6 +410,7 @@
   "admin.geoip_lookup_prefix": "Префикс",
   "admin.geoip_lookup_used": "использован",
   "admin.geoip_lookup_no_match": "Нет match",
+  "admin.geoip_lookup_skipped": "Пропущено (локальное совпадение)",
   "admin.geoip_lookup_not_loaded": "Не загружен",
   "admin.geoip_lookup_unavailable": "Недоступен",
   "admin.geoip_lookup_city": "Город",

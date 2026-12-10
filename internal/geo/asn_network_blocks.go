@@ -1,10 +1,12 @@
 package geo
 
 import (
+	"encoding/binary"
 	"encoding/csv"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,6 +20,96 @@ type asnNetworkBlock struct {
 	network  *net.IPNet
 	maskOnes int
 	info     domain.ASInfo
+}
+
+type ipv4PrefixBucket struct {
+	maskOnes int
+	mask     uint32
+	entries  map[uint32]int
+}
+
+type ipv6PrefixBucket struct {
+	maskOnes int
+	entries  map[[16]byte]int
+}
+
+// asnBlockIndex indexes sorted asnNetworkBlocks by prefix length for O(prefix lengths)
+// longest-prefix-match lookup instead of scanning all ~650k GeoLite2 CSV blocks linearly.
+type asnBlockIndex struct {
+	blocks []asnNetworkBlock
+	v4     []ipv4PrefixBucket
+	v6     []ipv6PrefixBucket
+}
+
+func ipv4Mask(ones int) uint32 {
+	if ones <= 0 {
+		return 0
+	}
+	return ^uint32(0) << (32 - ones)
+}
+
+func buildASNBlockIndex(blocks []asnNetworkBlock) *asnBlockIndex {
+	if len(blocks) == 0 {
+		return nil
+	}
+	idx := &asnBlockIndex{blocks: blocks}
+	for i, block := range blocks {
+		if ip4 := block.network.IP.To4(); ip4 != nil {
+			mask := ipv4Mask(block.maskOnes)
+			key := binary.BigEndian.Uint32(ip4) & mask
+			if n := len(idx.v4); n == 0 || idx.v4[n-1].maskOnes != block.maskOnes {
+				idx.v4 = append(idx.v4, ipv4PrefixBucket{
+					maskOnes: block.maskOnes,
+					mask:     mask,
+					entries:  make(map[uint32]int),
+				})
+			}
+			bucket := &idx.v4[len(idx.v4)-1]
+			if _, exists := bucket.entries[key]; !exists {
+				bucket.entries[key] = i
+			}
+			continue
+		}
+		ip16 := block.network.IP.To16()
+		addr := netip.AddrFrom16([16]byte(ip16))
+		key := netip.PrefixFrom(addr, block.maskOnes).Masked().Addr().As16()
+		if n := len(idx.v6); n == 0 || idx.v6[n-1].maskOnes != block.maskOnes {
+			idx.v6 = append(idx.v6, ipv6PrefixBucket{
+				maskOnes: block.maskOnes,
+				entries:  make(map[[16]byte]int),
+			})
+		}
+		bucket := &idx.v6[len(idx.v6)-1]
+		if _, exists := bucket.entries[key]; !exists {
+			bucket.entries[key] = i
+		}
+	}
+	return idx
+}
+
+func (idx *asnBlockIndex) lookup(ip net.IP) (domain.ASInfo, string, bool) {
+	if idx == nil || ip == nil {
+		return domain.ASInfo{}, "", false
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		addr := binary.BigEndian.Uint32(ip4)
+		for i := range idx.v4 {
+			if blockIdx, ok := idx.v4[i].entries[addr&idx.v4[i].mask]; ok {
+				b := idx.blocks[blockIdx]
+				return b.info, b.network.String(), true
+			}
+		}
+		return domain.ASInfo{}, "", false
+	}
+	addr := netip.AddrFrom16([16]byte(ip.To16()))
+	for i := range idx.v6 {
+		key := netip.PrefixFrom(addr, idx.v6[i].maskOnes).Masked().Addr().As16()
+		if blockIdx, ok := idx.v6[i].entries[key]; ok {
+			b := idx.blocks[blockIdx]
+			return b.info, b.network.String(), true
+		}
+	}
+	return domain.ASInfo{}, "", false
 }
 
 func loadASNNetworkBlocks(blocksPath string, countryByGeoname map[int64]string) ([]asnNetworkBlock, error) {

@@ -299,6 +299,7 @@ export type GeoIPResolveSource = 'none' | 'blocks' | 'mmdb' | 'dns'
 export interface GeoIPSourceCandidate {
   available: boolean
   matched: boolean
+  skipped?: boolean
   network?: string
   info?: ASInfo
   error?: string

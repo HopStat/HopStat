@@ -21,6 +21,7 @@ const (
 type SourceCandidate struct {
 	Available bool           `json:"available"`
 	Matched   bool           `json:"matched"`
+	Skipped   bool           `json:"skipped,omitempty"`
 	Network   string         `json:"network,omitempty"`
 	Info      *domain.ASInfo `json:"info,omitempty"`
 	Error     string         `json:"error,omitempty"`
@@ -140,10 +141,10 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 	g.mu.RLock()
 	asnDB := g.asnDB
 	cityDB := g.cityDB
-	asnBlocks := g.asnNetworkBlocks
+	asnBlockIdx := g.asnBlockIdx
 	asnPath := g.asnPath
 	cityPath := g.cityPath
-	blocksCount := len(asnBlocks)
+	blocksCount := len(g.asnNetworkBlocks)
 	g.mu.RUnlock()
 
 	report := &IPLookupReport{
@@ -157,7 +158,7 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 	}
 
 	report.Blocks.Available = blocksCount > 0
-	if blockInfo, network, blockOk := lookupLongestASNBlockNetwork(asnBlocks, parsed); blockOk {
+	if blockInfo, network, blockOk := asnBlockIdx.lookup(parsed); blockOk {
 		report.Blocks.Matched = true
 		report.Blocks.Network = network
 		report.Blocks.Info = cloneASInfo(&blockInfo)
@@ -174,15 +175,6 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 		}
 	}
 
-	dnsInfo, dnsErr := g.resolveDNS(ctx, parsed, parsed.String())
-	report.DNS.Available = parsed.To4() != nil
-	if dnsErr != nil {
-		report.DNS.Error = dnsErr.Error()
-	} else if dnsInfo != nil && dnsInfo.ASN > 0 {
-		report.DNS.Matched = true
-		report.DNS.Info = cloneASInfo(dnsInfo)
-	}
-
 	blockOk := report.Blocks.Matched && report.Blocks.Info != nil && report.Blocks.Info.ASN > 0
 	mmOk := report.MMDB.Matched && report.MMDB.Info != nil && report.MMDB.Info.ASN > 0
 
@@ -192,16 +184,25 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 	}
 	picked := pickASNInfo(report.MMDB.Info, mmOk, blockInfo, blockOk)
 
-	if picked == nil && report.DNS.Matched && report.DNS.Info != nil {
-		picked = cloneASInfo(report.DNS.Info)
-		if cityDB != nil {
-			applyCityRecord(cityDB, parsed, picked)
-		}
-		report.ChosenSource = SourceDNS
-	} else if picked != nil && picked.ASN > 0 {
+	report.DNS.Available = parsed.To4() != nil
+	if picked != nil && picked.ASN > 0 {
+		report.DNS.Skipped = report.DNS.Available
 		report.ChosenSource = ipLookupChosenSource(blockOk, mmOk, picked, report.Blocks.Info, report.MMDB.Info)
 		if report.ChosenSource == SourceNone {
 			report.ChosenSource = inferChosenSource(blockOk, mmOk, false)
+		}
+	} else if report.DNS.Available {
+		dnsInfo, dnsErr := g.resolveDNS(ctx, parsed, parsed.String())
+		if dnsErr != nil {
+			report.DNS.Error = dnsErr.Error()
+		} else if dnsInfo != nil && dnsInfo.ASN > 0 {
+			report.DNS.Matched = true
+			report.DNS.Info = cloneASInfo(dnsInfo)
+			picked = cloneASInfo(report.DNS.Info)
+			if cityDB != nil {
+				applyCityRecord(cityDB, parsed, picked)
+			}
+			report.ChosenSource = SourceDNS
 		}
 	}
 

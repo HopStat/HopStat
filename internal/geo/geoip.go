@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/HopStat/HopStat/internal/domain"
 	"github.com/oschwald/geoip2-golang"
@@ -18,6 +19,7 @@ type GeoIPDB struct {
 	cityDB           *geoip2.Reader
 	asnIndex         map[uint32]domain.ASInfo
 	asnNetworkBlocks []asnNetworkBlock
+	asnBlockIdx      *asnBlockIndex
 	asnPath          string
 	cityPath         string
 	enabled          bool
@@ -25,7 +27,10 @@ type GeoIPDB struct {
 	resolveCache     map[string]domain.ASInfo
 }
 
-const maxResolveCacheEntries = 4096
+const (
+	maxResolveCacheEntries = 4096
+	dnsLookupTimeout       = 2 * time.Second
+)
 
 var lookupASNTXT = func(ctx context.Context, name string) ([]string, error) {
 	return (&net.Resolver{}).LookupTXT(ctx, name)
@@ -133,7 +138,7 @@ func (g *GeoIPDB) ResolveASN(ctx context.Context, ip string) (*domain.ASInfo, er
 	g.mu.RLock()
 	asnDB := g.asnDB
 	cityDB := g.cityDB
-	asnBlocks := g.asnNetworkBlocks
+	asnBlockIdx := g.asnBlockIdx
 	g.mu.RUnlock()
 
 	var mmInfo *domain.ASInfo
@@ -142,7 +147,7 @@ func (g *GeoIPDB) ResolveASN(ctx context.Context, ip string) (*domain.ASInfo, er
 		mmInfo, mmOk = lookupMMDB(asnDB, cityDB, parsed)
 	}
 
-	block, blockOk := lookupLongestASNBlock(asnBlocks, parsed)
+	block, _, blockOk := asnBlockIdx.lookup(parsed)
 	info := pickASNInfo(mmInfo, mmOk, block, blockOk)
 
 	if info != nil && info.ASN > 0 {
@@ -294,7 +299,7 @@ func (g *GeoIPDB) lookupASNFromIndex(asn uint32) (*domain.ASInfo, bool) {
 }
 
 func (g *GeoIPDB) resolveDNS(ctx context.Context, parsed net.IP, ip string) (*domain.ASInfo, error) {
-	if parsed.To4() == nil {
+	if parsed.To4() == nil || parsed.IsPrivate() || parsed.IsLoopback() || parsed.IsLinkLocalUnicast() || parsed.IsLinkLocalMulticast() || parsed.IsMulticast() || parsed.IsUnspecified() {
 		return &domain.ASInfo{}, nil
 	}
 
@@ -303,8 +308,11 @@ func (g *GeoIPDB) resolveDNS(ctx context.Context, parsed net.IP, ip string) (*do
 		return &domain.ASInfo{}, nil
 	}
 
+	dnsCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
+	defer cancel()
+
 	reversed := fmt.Sprintf("%s.%s.%s.%s.origin.asn.cymru.com", parts[3], parts[2], parts[1], parts[0])
-	txtRecords, err := lookupOriginTXT(ctx, reversed)
+	txtRecords, err := lookupOriginTXT(dnsCtx, reversed)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +335,7 @@ func (g *GeoIPDB) resolveDNS(ctx context.Context, parsed net.IP, ip string) (*do
 	// Step 2: Resolve org name from ASN via asn.cymru.com
 	if info.ASN > 0 {
 		asnQuery := fmt.Sprintf("AS%d.asn.cymru.com", info.ASN)
-		if asnTXT, err := lookupASNTXT(ctx, asnQuery); err == nil && len(asnTXT) > 0 {
+		if asnTXT, err := lookupASNTXT(dnsCtx, asnQuery); err == nil && len(asnTXT) > 0 {
 			country, org := parseCymruASNRecord(asnTXT[0])
 			if country != "" {
 				info.CountryCode = country
@@ -381,8 +389,10 @@ func (g *GeoIPDB) mergeASByNumberDNS(ctx context.Context, info *domain.ASInfo) *
 
 func (g *GeoIPDB) lookupASByNumberDNS(ctx context.Context, asn uint32) (*domain.ASInfo, error) {
 	info := &domain.ASInfo{ASN: asn}
+	dnsCtx, cancel := context.WithTimeout(ctx, dnsLookupTimeout)
+	defer cancel()
 	asnQuery := fmt.Sprintf("AS%d.asn.cymru.com", asn)
-	txt, err := lookupASNTXT(ctx, asnQuery)
+	txt, err := lookupASNTXT(dnsCtx, asnQuery)
 	if err != nil {
 		return info, err
 	}
@@ -497,6 +507,7 @@ func (g *GeoIPDB) reloadASNAssetsLocked() {
 	dir := asnIndexDir(g.asnPath, g.cityPath)
 	g.asnIndex = buildASNIndex(dir)
 	g.asnNetworkBlocks = buildASNNetworkBlocks(dir)
+	g.asnBlockIdx = buildASNBlockIndex(g.asnNetworkBlocks)
 }
 
 func (g *GeoIPDB) reloadASNIndex() {

@@ -255,11 +255,17 @@ func TestLookupIPMMDBErrorOnly(t *testing.T) {
 func TestLookupIPDNSChosenWithCity(t *testing.T) {
 	g := New("", "")
 	g.cityDB = testGeoDB(t).cityDB
-	old := lookupASNTXT
+	oldOrigin, oldASN := lookupOriginTXT, lookupASNTXT
+	lookupOriginTXT = func(context.Context, string) ([]string, error) {
+		return []string{"15169 | 8.8.8.0/24 | US | arin | 1992-12-01"}, nil
+	}
 	lookupASNTXT = func(context.Context, string) ([]string, error) {
 		return []string{`"15169 | 1.2.3.0/24 | US | arin | 2000 | GOOGLE"`}, nil
 	}
-	t.Cleanup(func() { lookupASNTXT = old })
+	t.Cleanup(func() {
+		lookupOriginTXT = oldOrigin
+		lookupASNTXT = oldASN
+	})
 
 	report, err := g.LookupIP(context.Background(), "8.8.8.8")
 	if err != nil {

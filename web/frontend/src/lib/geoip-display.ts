@@ -25,6 +25,7 @@ export function formatSourceStatus(
   t: (key: string) => string,
 ): string {
   if (!candidate.available) return t('admin.geoip_lookup_not_loaded')
+  if (candidate.skipped) return t('admin.geoip_lookup_skipped')
   if (candidate.error) return candidate.error
   if (candidate.matched) return formatAS(candidate.info)
   return t('admin.geoip_lookup_no_match')

@@ -74,6 +74,12 @@ func TestRunUpdaterMkdirError(t *testing.T) {
 
 func TestLookupASByNumberFromDNSOnly(t *testing.T) {
 	g := New("", "")
+	old := lookupASNTXT
+	lookupASNTXT = func(context.Context, string) ([]string, error) {
+		return []string{`"15169 | US | arin | 2000-03-30 | GOOGLE, US"`}, nil
+	}
+	t.Cleanup(func() { lookupASNTXT = old })
+
 	info, err := g.LookupASByNumber(context.Background(), 15169)
 	if err != nil || info.ASN != 15169 {
 		t.Fatalf("info=%+v err=%v", info, err)

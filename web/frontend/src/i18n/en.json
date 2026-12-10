@@ -410,6 +410,7 @@
   "admin.geoip_lookup_prefix": "Prefix",
   "admin.geoip_lookup_used": "used",
   "admin.geoip_lookup_no_match": "No match",
+  "admin.geoip_lookup_skipped": "Skipped (local match)",
   "admin.geoip_lookup_not_loaded": "Not loaded",
   "admin.geoip_lookup_unavailable": "Unavailable",
   "admin.geoip_lookup_city": "City",

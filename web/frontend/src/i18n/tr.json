@@ -410,6 +410,7 @@
   "admin.geoip_lookup_prefix": "Prefix",
   "admin.geoip_lookup_used": "kullanılan",
   "admin.geoip_lookup_no_match": "Eşleşme yok",
+  "admin.geoip_lookup_skipped": "Atlandı (yerel eşleşme)",
   "admin.geoip_lookup_not_loaded": "Yüklenmedi",
   "admin.geoip_lookup_unavailable": "Kullanılamıyor",
   "admin.geoip_lookup_city": "Şehir",
