@@ -195,7 +195,8 @@ func aggregatedReleaseName(versions []string) string {
 	if len(versions) == 1 {
 		return "HopStat " + versions[0]
 	}
-	return fmt.Sprintf("HopStat %s – %s", versions[0], versions[len(versions)-1])
+	// len(versions) >= 2 is guaranteed by the checks above; gosec cannot prove that bound.
+	return fmt.Sprintf("HopStat %s – %s", versions[0], versions[len(versions)-1]) //nolint:gosec // G602: bounds checked above
 }
 
 func normalizeTag(v string) string {
