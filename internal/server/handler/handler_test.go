@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -345,8 +347,20 @@ func TestMyIP(t *testing.T) {
 	}
 }
 
-func TestMyIPUsesCymruWhenMaxMindDisabled(t *testing.T) {
-	g := geo.New("", "")
+func TestMyIPUsesLocalASNBlocksWhenMaxMindDisabled(t *testing.T) {
+	// Local ASN blocks answer the lookup, so the test never reaches live Team Cymru DNS.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "GeoLite2-City-Locations-en.csv"), []byte(`geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union
+6252001,en,NA,North America,US,United States,0
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "GeoLite2-ASN-Blocks-IPv4.csv"), []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
+8.8.8.0/24,6252001,,,0,0,15169,GOOGLE
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	g := geo.New(filepath.Join(dir, "missing.mmdb"), "")
 	if g.Enabled() {
 		t.Fatal("expected disabled geo db fixture")
 	}
@@ -373,16 +387,16 @@ func TestMyIPUsesCymruWhenMaxMindDisabled(t *testing.T) {
 	}
 
 	asn, ok := data["asn"].(float64)
-	if !ok || asn <= 0 {
-		t.Fatalf("expected asn from cymru fallback, got %#v", data["asn"])
+	if !ok || asn != 15169 {
+		t.Fatalf("expected asn 15169 from local blocks, got %#v", data["asn"])
 	}
 	org, _ := data["asn_org"].(string)
 	if strings.TrimSpace(org) == "" {
-		t.Fatalf("expected asn_org from cymru fallback, got %#v", data["asn_org"])
+		t.Fatalf("expected asn_org from local blocks, got %#v", data["asn_org"])
 	}
 	cc, _ := data["country_code"].(string)
 	if strings.TrimSpace(cc) == "" {
-		t.Fatalf("expected country_code from cymru fallback, got %#v", data["country_code"])
+		t.Fatalf("expected country_code from local blocks, got %#v", data["country_code"])
 	}
 }
 
