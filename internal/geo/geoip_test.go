@@ -113,13 +113,11 @@ func TestGeoIPDBLookupASByNumberUsesMaxMindIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Stub Team Cymru DNS so country merge does not depend on live network in CI.
+	// Ensure Team Cymru DNS is skipped when the local index already has the org name.
 	old := lookupASNTXT
 	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
-		if name != "AS9121.asn.cymru.com" {
-			return nil, nil
-		}
-		return []string{"9121 | TR | ripencc | 2007-07-04 | TTNet A.S., TR"}, nil
+		t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
+		return nil, nil
 	}
 	t.Cleanup(func() { lookupASNTXT = old })
 
@@ -133,9 +131,6 @@ func TestGeoIPDBLookupASByNumberUsesMaxMindIndex(t *testing.T) {
 	}
 	if info.OrgName != "TTNet" {
 		t.Errorf("org: got %q, want TTNet", info.OrgName)
-	}
-	if info.CountryCode != "TR" {
-		t.Errorf("country: got %q, want TR (Cymru fallback when index lacks country)", info.CountryCode)
 	}
 }
 

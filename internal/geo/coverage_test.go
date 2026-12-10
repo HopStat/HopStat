@@ -127,12 +127,6 @@ func TestLookupASByNumberMerge(t *testing.T) {
 	if err != nil || info.OrgName != "GOOGLE" {
 		t.Fatalf("info = %+v err=%v", info, err)
 	}
-	if out := g.mergeASByNumberDNS(context.Background(), nil); out != nil {
-		t.Fatal("expected nil")
-	}
-	if out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 0}); out.ASN != 0 {
-		t.Fatal("expected zero asn passthrough")
-	}
 	if info, err := g.LookupASByNumber(context.Background(), 0); err != nil || info.ASN != 0 {
 		t.Fatalf("zero asn = %+v err=%v", info, err)
 	}

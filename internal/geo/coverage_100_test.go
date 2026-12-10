@@ -191,20 +191,6 @@ func TestResolveDNSZeroASN(t *testing.T) {
 	}
 }
 
-func TestMergeASByNumberDNSError(t *testing.T) {
-	old := lookupASNTXT
-	lookupASNTXT = func(context.Context, string) ([]string, error) {
-		return nil, errors.New("dns failed")
-	}
-	t.Cleanup(func() { lookupASNTXT = old })
-
-	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 15169, OrgName: "Base"})
-	if out.OrgName != "Base" {
-		t.Fatalf("out=%+v", out)
-	}
-}
-
 func TestLookupASByNumberDNSCountryFromOrg(t *testing.T) {
 	old := lookupASNTXT
 	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
@@ -584,13 +570,6 @@ func TestResolveDNSZeroASNFromTXT(t *testing.T) {
 	}
 }
 
-func TestMergeASByNumberDNSNilInfo(t *testing.T) {
-	g := New("", "")
-	if g.mergeASByNumberDNS(context.Background(), nil) != nil {
-		t.Fatal("expected nil")
-	}
-}
-
 func TestLookupASByNumberDNSOrgSuffixCountry(t *testing.T) {
 	old := lookupASNTXT
 	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
@@ -784,27 +763,6 @@ func TestResolveDNSOriginAndASNOrg(t *testing.T) {
 	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
 	if err != nil || info.ASN != 15169 || info.OrgName == "" {
 		t.Fatalf("info=%+v err=%v", info, err)
-	}
-}
-
-func TestMergeASByNumberDNSZeroASN(t *testing.T) {
-	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 0})
-	if out.ASN != 0 {
-		t.Fatalf("out=%+v", out)
-	}
-}
-
-func TestMergeASByNumberDNSEnrichesFromDNS(t *testing.T) {
-	old := lookupASNTXT
-	lookupASNTXT = func(context.Context, string) ([]string, error) {
-		return []string{`"15169 | US | arin | 2000 | GOOGLE"`}, nil
-	}
-	t.Cleanup(func() { lookupASNTXT = old })
-	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 15169})
-	if out.CountryCode != "US" || out.OrgName == "" {
-		t.Fatalf("out=%+v", out)
 	}
 }
 

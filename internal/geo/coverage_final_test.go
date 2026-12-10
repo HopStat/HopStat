@@ -86,14 +86,6 @@ func TestLookupASByNumberFromDNSOnly(t *testing.T) {
 	}
 }
 
-func TestMergeASByNumberDNSNilFallback(t *testing.T) {
-	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 15169, OrgName: "GOOGLE"})
-	if out.OrgName != "GOOGLE" {
-		t.Fatalf("out=%+v", out)
-	}
-}
-
 func TestCollectStatusFileModFallback(t *testing.T) {
 	dir := t.TempDir()
 	cityPath := filepath.Join(dir, "GeoLite2-City.mmdb")
@@ -131,14 +123,6 @@ func TestFormatTracerouteOrgNameBranches(t *testing.T) {
 	}
 	if got := abbreviateTracerouteName("ABCDEFGHIJKLMNOP", 10); len(got) > 10 {
 		t.Fatalf("too long: %q", got)
-	}
-}
-
-func TestMergeASByNumberDNSWithCountry(t *testing.T) {
-	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 15169, OrgName: "GOOGLE"})
-	if out.CountryCode == "" && out.OrgName != "GOOGLE" {
-		t.Fatalf("out=%+v", out)
 	}
 }
 

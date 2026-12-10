@@ -47,15 +47,22 @@ func TestLoadASNIndexFromBlocksWithCountry(t *testing.T) {
 
 func TestLookupASNTXTHook(t *testing.T) {
 	old := lookupASNTXT
+	calls := 0
 	lookupASNTXT = func(context.Context, string) ([]string, error) {
+		calls++
 		return []string{`"15169 | 1.2.3.0/24 | US | arin | 2000 | GOOGLE"`}, nil
 	}
 	t.Cleanup(func() { lookupASNTXT = old })
 
 	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 15169})
-	if out.CountryCode != "US" || out.OrgName != "GOOGLE" {
-		t.Fatalf("out=%+v", out)
+	out, err := g.LookupASByNumber(context.Background(), 15169)
+	if err != nil || out.CountryCode != "US" || out.OrgName != "GOOGLE" {
+		t.Fatalf("out=%+v err=%v", out, err)
+	}
+	// Second lookup must hit the in-memory index without another DNS query.
+	out2, err := g.LookupASByNumber(context.Background(), 15169)
+	if err != nil || out2.OrgName != "GOOGLE" || calls != 1 {
+		t.Fatalf("out2=%+v err=%v calls=%d", out2, err, calls)
 	}
 
 	lookupASNTXT = func(context.Context, string) ([]string, error) {
@@ -69,8 +76,8 @@ func TestLookupASNTXTHook(t *testing.T) {
 	lookupASNTXT = func(context.Context, string) ([]string, error) {
 		return nil, errors.New("dns failed")
 	}
-	if got := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 1, OrgName: "Base"}); got.OrgName != "Base" {
-		t.Fatalf("got=%+v", got)
+	if _, err := g.lookupASByNumberDNS(context.Background(), 15169); err == nil {
+		t.Fatal("expected error from lookupASByNumberDNS")
 	}
 }
 

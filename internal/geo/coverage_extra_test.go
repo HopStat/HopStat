@@ -345,14 +345,6 @@ func TestResolveASNCacheHitZeroASN(t *testing.T) {
 	}
 }
 
-func TestMergeASByNumberDNSNoData(t *testing.T) {
-	g := New("", "")
-	out := g.mergeASByNumberDNS(context.Background(), &domain.ASInfo{ASN: 999999, OrgName: "Base"})
-	if out.OrgName != "Base" {
-		t.Fatalf("out = %+v", out)
-	}
-}
-
 func TestDownloadCSVSidecarsSuccess(t *testing.T) {
 	dir := t.TempDir()
 	body := buildTestCSVArchive(t)

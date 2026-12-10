@@ -359,32 +359,14 @@ func (g *GeoIPDB) LookupASByNumber(ctx context.Context, asn uint32) (*domain.ASI
 	if asn == 0 {
 		return &domain.ASInfo{}, nil
 	}
-	if info, ok := g.lookupASNFromIndex(asn); ok {
-		if info.OrgName != "" && info.CountryCode != "" {
-			return info, nil
-		}
-		return g.mergeASByNumberDNS(ctx, info), nil
+	if info, ok := g.lookupASNFromIndex(asn); ok && (info.OrgName != "" || info.ShortName != "") {
+		return info, nil
 	}
-	return g.lookupASByNumberDNS(ctx, asn)
-}
-
-func (g *GeoIPDB) mergeASByNumberDNS(ctx context.Context, info *domain.ASInfo) *domain.ASInfo {
-	if info == nil || info.ASN == 0 {
-		return info
+	info, err := g.lookupASByNumberDNS(ctx, asn)
+	if err == nil && info != nil && (info.OrgName != "" || info.ShortName != "" || info.CountryCode != "") {
+		g.rememberASN(info)
 	}
-	dnsInfo, err := g.lookupASByNumberDNS(ctx, info.ASN)
-	if err != nil {
-		return info
-	}
-	if dnsInfo.CountryCode != "" {
-		info.CountryCode = dnsInfo.CountryCode
-		info.FlagEmoji = dnsInfo.FlagEmoji
-	}
-	if info.OrgName == "" && dnsInfo.OrgName != "" {
-		info.OrgName = dnsInfo.OrgName
-		info.ShortName = dnsInfo.ShortName
-	}
-	return info
+	return info, err
 }
 
 func (g *GeoIPDB) lookupASByNumberDNS(ctx context.Context, asn uint32) (*domain.ASInfo, error) {
