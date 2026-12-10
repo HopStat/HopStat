@@ -18,6 +18,7 @@ type GeoIPDB struct {
 	asnDB            *geoip2.Reader
 	cityDB           *geoip2.Reader
 	asnIndex         map[uint32]domain.ASInfo
+	asnSampleIP      map[uint32]net.IP
 	asnNetworkBlocks []asnNetworkBlock
 	asnBlockIdx      *asnBlockIndex
 	asnPath          string
@@ -360,6 +361,9 @@ func (g *GeoIPDB) LookupASByNumber(ctx context.Context, asn uint32) (*domain.ASI
 		return &domain.ASInfo{}, nil
 	}
 	if info, ok := g.lookupASNFromIndex(asn); ok && (info.OrgName != "" || info.ShortName != "") {
+		if info.CountryCode == "" {
+			g.fillASNCountryFromCityDB(info)
+		}
 		return info, nil
 	}
 	info, err := g.lookupASByNumberDNS(ctx, asn)
@@ -367,6 +371,23 @@ func (g *GeoIPDB) LookupASByNumber(ctx context.Context, asn uint32) (*domain.ASI
 		g.rememberASN(info)
 	}
 	return info, err
+}
+
+func (g *GeoIPDB) fillASNCountryFromCityDB(info *domain.ASInfo) {
+	g.mu.RLock()
+	cityDB := g.cityDB
+	sampleIP := g.asnSampleIP[info.ASN]
+	g.mu.RUnlock()
+	if cityDB == nil || sampleIP == nil {
+		return
+	}
+	if applyCityRecord(cityDB, sampleIP, info) {
+		g.mu.Lock()
+		if g.asnIndex != nil {
+			g.asnIndex[info.ASN] = *info
+		}
+		g.mu.Unlock()
+	}
 }
 
 func (g *GeoIPDB) lookupASByNumberDNS(ctx context.Context, asn uint32) (*domain.ASInfo, error) {
@@ -490,6 +511,21 @@ func (g *GeoIPDB) reloadASNAssetsLocked() {
 	g.asnIndex = buildASNIndex(dir)
 	g.asnNetworkBlocks = buildASNNetworkBlocks(dir)
 	g.asnBlockIdx = buildASNBlockIndex(g.asnNetworkBlocks)
+	g.asnSampleIP = buildASNSampleIPs(g.asnNetworkBlocks)
+}
+
+func buildASNSampleIPs(blocks []asnNetworkBlock) map[uint32]net.IP {
+	if len(blocks) == 0 {
+		return nil
+	}
+	out := make(map[uint32]net.IP, len(blocks))
+	for i := range blocks {
+		asn := blocks[i].info.ASN
+		if _, exists := out[asn]; !exists {
+			out[asn] = blocks[i].network.IP
+		}
+	}
+	return out
 }
 
 func (g *GeoIPDB) reloadASNIndex() {

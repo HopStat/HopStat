@@ -134,6 +134,36 @@ func TestGeoIPDBLookupASByNumberUsesMaxMindIndex(t *testing.T) {
 	}
 }
 
+func TestGeoIPDBLookupASByNumberFillsCountryFromCityDB(t *testing.T) {
+	dir := t.TempDir()
+	blocksPath := filepath.Join(dir, asnBlocksIPv4Name)
+	if err := os.WriteFile(blocksPath, []byte(`network,autonomous_system_number,autonomous_system_organization
+2.125.160.216/32,9121,TTNet
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	old := lookupASNTXT
+	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
+		t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
+		return nil, nil
+	}
+	t.Cleanup(func() { lookupASNTXT = old })
+
+	g := New(filepath.Join(dir, "missing.mmdb"), testCityPath(t))
+	defer g.Close()
+	g.asnPath = filepath.Join(dir, "missing.mmdb")
+	g.reloadASNIndex()
+
+	info, err := g.LookupASByNumber(context.Background(), 9121)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.OrgName != "TTNet" || info.CountryCode != "GB" || info.FlagEmoji == "" {
+		t.Fatalf("got %+v, want OrgName=TTNet CountryCode=GB with flag", info)
+	}
+}
+
 func TestGeoIPDBReloadDisabled(t *testing.T) {
 	g := New("", "")
 	if err := g.Reload(); err != nil {
