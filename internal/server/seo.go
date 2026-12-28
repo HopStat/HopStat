@@ -130,7 +130,7 @@ func buildPage(ctx context.Context, r *http.Request, shares snapshotLoader) shar
 	var snap *sharepreview.Snapshot
 	if node := sharepreview.ResolveNode(seoActiveNodes(), q.Node); node != nil {
 		nodeName = node.Name
-		enabled := node.CanExecute(domain.CommandType(q.Command))
+		enabled := node.CanExecute(domain.CommandType(q.Command)) && node.AddressFamily.CheckTarget(q.Target) == nil
 		if enabled && shares != nil {
 			loaded, err := shares.Load(ctx, node.ID, q.Command, q.Target)
 			if err != nil {

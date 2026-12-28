@@ -185,3 +185,40 @@ func TestQuickQueryRoundTripAndNodeDeletion(t *testing.T) {
 	}
 	expectOK(t, c, http.MethodPatch, path+"/toggle", nil, nil)
 }
+
+func TestNodeAddressFamilyIsEnforced(t *testing.T) {
+	c := loggedInClient(t)
+	var node struct {
+		ID            int64  `json:"id"`
+		AddressFamily string `json:"address_family"`
+	}
+	expectOK(t, c, http.MethodPost, "/api/v1/admin/nodes", map[string]interface{}{
+		"name": "V6-SMOKE", "type": "lg_node", "active": true,
+		"agent_url": stubAgentURL, "agent_token": agentToken, "address_family": "ipv6",
+	}, &node)
+	defer expectOK(t, c, http.MethodDelete, "/api/v1/admin/nodes/"+itoa(node.ID), nil, nil)
+	if node.AddressFamily != "ipv6" {
+		t.Fatalf("address_family = %q, want ipv6", node.AddressFamily)
+	}
+
+	for _, command := range []string{"ping", "traceroute", "bgp_route"} {
+		resp := doJSON(t, c, http.MethodPost, "/api/v1/query", map[string]interface{}{
+			"node_id": node.ID, "command": command, "target": smokeTarget,
+		})
+		body := decodeError(t, resp)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "IPV6_ONLY") {
+			t.Errorf("%s: status = %d, body = %s", command, resp.StatusCode, body)
+		}
+	}
+
+	var accepted struct {
+		QueryID string `json:"query_id"`
+	}
+	expectOK(t, c, http.MethodPost, "/api/v1/query", map[string]interface{}{
+		"node_id": node.ID, "command": "ping", "target": "2001:db8::1",
+	}, &accepted)
+	if _, result := readSSEUntilResult(t, c, accepted.QueryID); result["status"] != "done" {
+		t.Errorf("ipv6 query status = %v, want done", result["status"])
+	}
+}

@@ -39,6 +39,11 @@ func IsBlockedIP(ip net.IP) bool {
 
 // ResolveHost resolves a hostname to an IP. Bare IPs are returned unchanged after blocklist checks.
 func ResolveHost(ctx context.Context, target string) (string, error) {
+	return ResolveHostFor(ctx, target, domain.FamilyDual)
+}
+
+// ResolveHostFor is ResolveHost limited to one address family.
+func ResolveHostFor(ctx context.Context, target string, family domain.AddressFamily) (string, error) {
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return "", fmt.Errorf("empty target")
@@ -46,6 +51,9 @@ func ResolveHost(ctx context.Context, target string) (string, error) {
 	if ip := net.ParseIP(target); ip != nil {
 		if IsBlockedIP(ip) {
 			return "", fmt.Errorf("target %s is not allowed", target)
+		}
+		if !family.Allows(ip) {
+			return "", family.UnsupportedError()
 		}
 		return ip.String(), nil
 	}
@@ -58,7 +66,22 @@ func ResolveHost(ctx context.Context, target string) (string, error) {
 			return "", fmt.Errorf("resolved target contains blocked address %s", addr.IP)
 		}
 	}
-	return ips[0].IP.String(), nil
+	for _, addr := range ips {
+		if family.Allows(addr.IP) {
+			return addr.IP.String(), nil
+		}
+	}
+	return "", family.NoRecordError()
+}
+
+// FamilyError returns the address family error wrapped in err, or nil.
+func FamilyError(err error) error {
+	for _, e := range []error{domain.ErrIPv4Only, domain.ErrIPv6Only, domain.ErrNoIPv4Record, domain.ErrNoIPv6Record} {
+		if errors.Is(err, e) {
+			return e
+		}
+	}
+	return nil
 }
 
 func isUnsafeTarget(target string) bool {
@@ -85,14 +108,22 @@ func normalizeBGPLookupTarget(target string) (string, error) {
 // ValidateQueryTarget resolves hostnames to IPs before query execution.
 // CIDR prefixes (BGP) are validated without DNS lookup.
 func ValidateQueryTarget(ctx context.Context, command, target string) (string, error) {
+	return ValidateQueryTargetFor(ctx, command, target, domain.FamilyDual)
+}
+
+// ValidateQueryTargetFor is ValidateQueryTarget limited to one address family.
+func ValidateQueryTargetFor(ctx context.Context, command, target string, family domain.AddressFamily) (string, error) {
 	target = strings.TrimSpace(target)
 	if target == "" || isUnsafeTarget(target) {
 		return "", domain.ErrInvalidTarget
 	}
 
 	if command == string(domain.CmdBGPRoute) {
-		normalized, err := NormalizeBGPLookup(ctx, target)
+		normalized, err := NormalizeBGPLookupFor(ctx, target, family)
 		if err != nil {
+			if fe := FamilyError(err); fe != nil {
+				return "", fe
+			}
 			if errors.Is(err, domain.ErrDNSNotFound) {
 				return "", domain.ErrDNSNotFound
 			}
@@ -101,15 +132,11 @@ func ValidateQueryTarget(ctx context.Context, command, target string) (string, e
 		return normalized, nil
 	}
 
-	if ip := net.ParseIP(target); ip != nil {
-		if IsBlockedIP(ip) {
-			return "", domain.ErrInvalidTarget
-		}
-		return ip.String(), nil
-	}
-
-	resolved, err := ResolveHost(ctx, target)
+	resolved, err := ResolveHostFor(ctx, target, family)
 	if err != nil {
+		if fe := FamilyError(err); fe != nil {
+			return "", fe
+		}
 		if errors.Is(err, domain.ErrDNSNotFound) {
 			return "", domain.ErrDNSNotFound
 		}
@@ -120,6 +147,11 @@ func ValidateQueryTarget(ctx context.Context, command, target string) (string, e
 
 // NormalizeBGPLookup accepts a CIDR, IP, or hostname and returns a value suitable for BGP lookup.
 func NormalizeBGPLookup(ctx context.Context, target string) (string, error) {
+	return NormalizeBGPLookupFor(ctx, target, domain.FamilyDual)
+}
+
+// NormalizeBGPLookupFor is NormalizeBGPLookup limited to one address family.
+func NormalizeBGPLookupFor(ctx context.Context, target string, family domain.AddressFamily) (string, error) {
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return "", fmt.Errorf("empty target")
@@ -129,13 +161,10 @@ func NormalizeBGPLookup(ctx context.Context, target string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if err := family.CheckTarget(normalized); err != nil {
+			return "", err
+		}
 		return normalized, nil
 	}
-	if ip := net.ParseIP(target); ip != nil {
-		if IsBlockedIP(ip) {
-			return "", fmt.Errorf("target %s is not allowed", target)
-		}
-		return ip.String(), nil
-	}
-	return ResolveHost(ctx, target)
+	return ResolveHostFor(ctx, target, family)
 }

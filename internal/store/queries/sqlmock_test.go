@@ -17,8 +17,8 @@ func TestQueries_ScanAndRowsErrPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { db.Close() })
-		cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at"}
-		mock.ExpectQuery("SELECT .+ FROM nodes ORDER BY name").WillReturnRows(sqlmock.NewRows(cols).AddRow("bad", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil))
+		cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at", "address_family"}
+		mock.ExpectQuery("SELECT .+ FROM nodes ORDER BY name").WillReturnRows(sqlmock.NewRows(cols).AddRow("bad", nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil))
 		q := New(db)
 		if _, err := q.GetAllNodes(ctx); err == nil {
 			t.Fatal("expected scan error")
@@ -31,8 +31,8 @@ func TestQueries_ScanAndRowsErrPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { db.Close() })
-		cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at"}
-		rows := sqlmock.NewRows(cols).AddRow(1, "n", "", "standalone", "", "", nil, nil, nil, 1, 0, "[]", nil, "", "", "now", "now").RowError(0, errors.New("rows err"))
+		cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at", "address_family"}
+		rows := sqlmock.NewRows(cols).AddRow(1, "n", "", "standalone", "", "", nil, nil, nil, 1, 0, "[]", nil, "", "", "now", "now", "dual").RowError(0, errors.New("rows err"))
 		mock.ExpectQuery("SELECT .+ FROM nodes ORDER BY name").WillReturnRows(rows)
 		q := New(db)
 		if _, err := q.GetAllNodes(ctx); err == nil {
@@ -196,7 +196,7 @@ func TestQueries_GetSettingsRowsErr(t *testing.T) {
 
 func TestQueries_AllListRowsErr(t *testing.T) {
 	ctx := context.Background()
-	nodeCols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at"}
+	nodeCols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at", "address_family"}
 	ruleCols := []string{"id", "community", "severity", "message_i18n", "scope", "node_id", "active", "created_at", "updated_at"}
 	bgpCols := []string{"id", "node_id", "local_as", "remote_as", "peering_ip", "neighbor_ip", "ipv6_peering_ip", "ipv6_neighbor_ip", "multihop", "passive_mode", "peer_type", "default_route_as", "created_at", "updated_at"}
 	type listCase struct {

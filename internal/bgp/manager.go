@@ -165,7 +165,7 @@ func (m *SessionManager) Start(ctx context.Context) error {
 	watchCtx, cancel := context.WithCancel(ctx)
 	m.cancelWatch = cancel
 	go m.watchPeers(watchCtx)
-	go m.watchStuckSessions(watchCtx)
+	go m.watchStuckSessions(watchCtx, stuckSessionsPollInterval)
 
 	if m.cfg.LocalAS > 0 {
 		if err := m.ensureBGPGlobalStarted(ctx, m.cfg.LocalAS, m.cfg.RouterID); err != nil {

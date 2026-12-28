@@ -360,8 +360,8 @@ func (e *neighborEntry) combinedState() domain.BGPSessionState {
 	return best
 }
 
-func (m *SessionManager) watchStuckSessions(ctx context.Context) {
-	ticker := time.NewTicker(stuckSessionsPollInterval)
+func (m *SessionManager) watchStuckSessions(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	lastLogged := make(map[int64]time.Time)

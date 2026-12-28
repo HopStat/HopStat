@@ -52,9 +52,20 @@ func NewDriver(node *domain.Node, cfg *config.Config) (*Driver, error) {
 	}, nil
 }
 
-// resolveTarget resolves a hostname to an IP. If target is already an IP, returns it unchanged.
-func resolveTarget(ctx context.Context, target string) (string, error) {
-	return targetpkg.ResolveHost(ctx, target)
+// resolveTarget resolves a hostname to an IP in the node's address family. If target is
+// already an IP, returns it unchanged.
+func (d *Driver) resolveTarget(ctx context.Context, target string) (string, error) {
+	return targetpkg.ResolveHostFor(ctx, target, d.node.AddressFamily)
+}
+
+func targetError(err error) error {
+	if fe := targetpkg.FamilyError(err); fe != nil {
+		return fe
+	}
+	if errors.Is(err, domain.ErrDNSNotFound) {
+		return domain.ErrDNSNotFound
+	}
+	return domain.ErrInvalidTarget
 }
 
 func (d *Driver) Capabilities() []domain.CommandType {
@@ -71,12 +82,9 @@ func (d *Driver) Ping(ctx context.Context, target string, count int) (*domain.Pi
 	if !d.node.CanExecute(domain.CmdPing) {
 		return nil, domain.ErrCommandDisabled
 	}
-	resolved, err := resolveTarget(ctx, target)
+	resolved, err := d.resolveTarget(ctx, target)
 	if err != nil {
-		if errors.Is(err, domain.ErrDNSNotFound) {
-			return nil, domain.ErrDNSNotFound
-		}
-		return nil, domain.ErrInvalidTarget
+		return nil, targetError(err)
 	}
 
 	out, err := d.execOrStream(ctx, "ping", "-c", fmt.Sprint(count), "-W", "2", resolved)
@@ -97,12 +105,9 @@ func (d *Driver) Traceroute(ctx context.Context, target string, maxHops int) (*d
 	if !d.node.CanExecute(domain.CmdTraceroute) {
 		return nil, domain.ErrCommandDisabled
 	}
-	resolved, err := resolveTarget(ctx, target)
+	resolved, err := d.resolveTarget(ctx, target)
 	if err != nil {
-		if errors.Is(err, domain.ErrDNSNotFound) {
-			return nil, domain.ErrDNSNotFound
-		}
-		return nil, domain.ErrInvalidTarget
+		return nil, targetError(err)
 	}
 
 	// An interrupted or failed traceroute still reports the hops it reached.
@@ -114,12 +119,9 @@ func (d *Driver) BGPRoute(ctx context.Context, prefix string) (*domain.BGPResult
 	if !d.node.CanExecute(domain.CmdBGPRoute) {
 		return nil, domain.ErrCommandDisabled
 	}
-	normalized, err := targetpkg.NormalizeBGPLookup(ctx, prefix)
+	normalized, err := targetpkg.NormalizeBGPLookupFor(ctx, prefix, d.node.AddressFamily)
 	if err != nil {
-		if errors.Is(err, domain.ErrDNSNotFound) {
-			return nil, domain.ErrDNSNotFound
-		}
-		return nil, domain.ErrInvalidTarget
+		return nil, targetError(err)
 	}
 	prefix = normalized
 	ipv6 := strings.Contains(prefix, ":")

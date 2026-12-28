@@ -5,6 +5,8 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, ApiError } from '@/lib/api-client'
 import { translateQueryError } from '@/lib/query-errors'
+import { addressFamilyError, restrictedFamily } from '@/lib/address-family'
+import { AddressFamilyBadge } from '@/components/query/address-family-badge'
 import { useI18n } from '@/contexts/i18n-context'
 import { useSettings } from '@/contexts/settings-context'
 import type { Node, QuerySubmitMeta } from '@/types/domain'
@@ -28,6 +30,7 @@ export interface QueryFormHandle {
 
 interface Props {
   onQuerySubmit: (meta: QuerySubmitMeta) => void
+  onNodesChange?: (nodes: Node[], selectedNodeId: string) => void
   showNodeSelect?: boolean
   showFormHint?: boolean
   /** Query decoded from a shared link — run once as soon as the node list is available. */
@@ -96,7 +99,7 @@ function shareSlugForNode(nodes: Node[], nodeId: string): string | null {
 }
 
 export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
-  { onQuerySubmit, showNodeSelect = false, showFormHint = true, initialQuery = null },
+  { onQuerySubmit, onNodesChange, showNodeSelect = false, showFormHint = true, initialQuery = null },
   ref,
 ) {
   const { t } = useI18n()
@@ -110,6 +113,10 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     if (nodeId && nodes.some(n => String(n.id) === nodeId)) return nodeId
     return pickDefaultNodeId(nodes)
   }, [nodeId, nodes])
+  const selectedNode = nodes.find(n => String(n.id) === selectedNodeId)
+  useEffect(() => {
+    onNodesChange?.(nodes, selectedNodeId)
+  }, [onNodesChange, nodes, selectedNodeId])
   const availableCmds = useMemo(() => commands.filter(c => {
     if (!selectedNodeId) return true
     return nodeSupportsCommand(nodes.find(n => n.id === parseInt(selectedNodeId)), c.value)
@@ -177,11 +184,15 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   const rankVisible = useCallback(
     (entries: QueryHistoryRecord[], query: string) =>
       rankQueryHistory(
-        activeQueryKey ? entries.filter(e => e.key !== activeQueryKey) : entries,
+        entries.filter(e => {
+          if (e.key === activeQueryKey) return false
+          const node = nodes.find(n => n.id === e.nodeId) ?? selectedNode
+          return !addressFamilyError(node, e.target)
+        }),
         query,
         command,
       ),
-    [activeQueryKey, command],
+    [activeQueryKey, command, nodes, selectedNode],
   )
 
   const showingThisTarget =
@@ -434,6 +445,12 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     const trimmed = tgt.trim()
     const effectiveNodeId = nodeIdOverride ?? selectedNodeId
     if (!effectiveNodeId || !cmd || !trimmed || loading) return
+    const familyError = addressFamilyError(nodes.find(n => String(n.id) === effectiveNodeId), trimmed)
+    if (familyError) {
+      setSuggestionsOpen(false)
+      setError(t(familyError))
+      return
+    }
     setLoading(true)
     setError('')
     setSuggestionsOpen(false)
@@ -509,7 +526,13 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
         ? nodeIdOverride
         : undefined
       const runNodeId = override ?? selectedNodeId
-      const cmd = resolveCommandForNode(nodes.find(n => String(n.id) === runNodeId), requested)
+      const runNode = nodes.find(n => String(n.id) === runNodeId)
+      const familyError = addressFamilyError(runNode, tgt)
+      if (familyError) {
+        setError(t(familyError))
+        return
+      }
+      const cmd = resolveCommandForNode(runNode, requested)
       setCommand(cmd)
       setTarget(tgt)
       if (override) {
@@ -519,7 +542,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       await submitQuery(cmd, tgt, override)
     },
     refreshHistory: () => refreshHistory().then(() => undefined),
-  }), [submitQuery, refreshHistory, selectedNodeId, nodes])
+  }), [submitQuery, refreshHistory, selectedNodeId, nodes, t])
 
   // Radix Select echoes onValueChange('') while its item list is still empty; letting that
   // through would wipe a node picked from a shared link right after we set it.
@@ -556,9 +579,12 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     await submitQuery(command, target)
   }
 
-  const targetPlaceholder = command === 'bgp_route'
-    ? '8.8.8.8 or 1.1.1.0/24'
-    : t('query.target_placeholder')
+  const family = restrictedFamily(selectedNode)
+  const targetPlaceholder = family === 'ipv6'
+    ? '2001:4860::8888'
+    : command === 'bgp_route'
+      ? '8.8.8.8 or 1.1.1.0/24'
+      : t('query.target_placeholder')
 
   const showNode = showNodeSelect && nodes.length > 0
   showNodeRef.current = showNode
@@ -671,20 +697,25 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
           {showNode && (
             <div className="query-line__field query-line__field--node">
               <span className="query-line__label" id="query-field-node">{t('query.field_node')}</span>
+              <div className="query-line__node-row">
               <Select value={selectedNodeId} onValueChange={handleNodeChange} disabled={!nodesLoaded}>
                 <SelectTrigger
                   ref={nodeSelectRef}
                   aria-labelledby="query-field-node"
                   className={`query-line__node h-8 w-full sm:w-auto min-w-0 sm:min-w-[8rem] max-w-[14rem] gap-3 rounded-none border-0 bg-transparent px-0 py-0 text-sm font-semibold shadow-none! ${querySelectFocusClass} [&>span]:truncate`}
                 >
-                  <SelectValue placeholder={t('query.select_node')} />
+                  <SelectValue placeholder={t('query.select_node')}>{selectedNode?.name}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {nodes.map(n => (
-                    <SelectItem key={n.id} value={String(n.id)}>{n.name}</SelectItem>
+                    <SelectItem key={n.id} value={String(n.id)} textValue={n.name}>{n.name}<AddressFamilyBadge node={n} /></SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {family && (
+                <span className="address-family-badge shrink-0">{t(`family.${family}_only`)}</span>
+              )}
+              </div>
             </div>
           )}
           <div className="query-line__field">

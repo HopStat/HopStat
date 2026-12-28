@@ -17,6 +17,7 @@ import (
 	"github.com/HopStat/HopStat/internal/driver"
 	"github.com/HopStat/HopStat/internal/geo"
 	"github.com/HopStat/HopStat/internal/parser"
+	"github.com/HopStat/HopStat/internal/target"
 )
 
 const (
@@ -180,6 +181,19 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 			ErrorCode: "COMMAND_DISABLED",
 			ErrorMsg:  "command not enabled for this node",
 		}, domain.ErrCommandDisabled
+	}
+
+	if node.AddressFamily.Restricted() {
+		resolved, err := target.ValidateQueryTargetFor(ctx, string(query.Command), query.Target, node.AddressFamily)
+		if err != nil {
+			return &domain.QueryResult{
+				ID:        query.ID,
+				Status:    domain.StatusError,
+				ErrorCode: ClassifyError(err),
+				ErrorMsg:  SanitizeErrorMsg(err),
+			}, err
+		}
+		query.Target = resolved
 	}
 
 	drv, err := driver.NewDriver(node, e.driverConfig())
@@ -413,7 +427,13 @@ func (e *QueryEngine) buildNodeASPathMapFor(ctx context.Context, prefix string, 
 		return nil
 	}
 
-	ribNodes, agentNodes := e.splitMapNodes(nodes)
+	compatible := nodes[:0:0]
+	for _, n := range nodes {
+		if n != nil && n.AddressFamily.CheckTarget(prefix) == nil {
+			compatible = append(compatible, n)
+		}
+	}
+	ribNodes, agentNodes := e.splitMapNodes(compatible)
 	// With fewer than two nodes the map only repeats the AS path map above it.
 	count := len(ribNodes) + len(agentNodes)
 	if count == 1 && queriedID > 0 {
@@ -740,6 +760,8 @@ func SanitizeErrorMsg(err error) string {
 		return "command not enabled for this node"
 	case errors.Is(err, domain.ErrDNSNotFound):
 		return "dns resolution failed"
+	case target.FamilyError(err) != nil:
+		return target.FamilyError(err).Error()
 	case errors.Is(err, domain.ErrInvalidTarget):
 		return "invalid target"
 	case errors.Is(err, domain.ErrTimeout):
@@ -764,6 +786,14 @@ func ClassifyError(err error) string {
 		return "COMMAND_DISABLED"
 	case errors.Is(err, domain.ErrDNSNotFound):
 		return "DNS_NOT_FOUND"
+	case errors.Is(err, domain.ErrIPv4Only):
+		return "IPV4_ONLY"
+	case errors.Is(err, domain.ErrIPv6Only):
+		return "IPV6_ONLY"
+	case errors.Is(err, domain.ErrNoIPv4Record):
+		return "NO_IPV4_RECORD"
+	case errors.Is(err, domain.ErrNoIPv6Record):
+		return "NO_IPV6_RECORD"
 	case errors.Is(err, domain.ErrInvalidTarget):
 		return "INVALID_TARGET"
 	case errors.Is(err, domain.ErrTimeout):

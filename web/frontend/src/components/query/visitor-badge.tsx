@@ -4,18 +4,22 @@ import { api } from '@/lib/api-client'
 import { compactAsMapName } from '@/lib/as-info'
 import { CountryFlag } from '@/components/ui/country-flag'
 import { cn } from '@/lib/utils'
-import type { MyIPResult } from '@/types/domain'
+import type { AddressFamily, MyIPResult } from '@/types/domain'
+import { addressFamilyError } from '@/lib/address-family'
+import { useI18n } from '@/contexts/i18n-context'
 
 interface Props {
   onTraceroute: (ip: string) => void
   className?: string
+  addressFamily?: AddressFamily
 }
 
 function displayISP(info: MyIPResult): string {
   return compactAsMapName(info.asn_short ?? '') || compactAsMapName(info.asn_org ?? '')
 }
 
-export function VisitorBadge({ onTraceroute, className }: Props) {
+export function VisitorBadge({ onTraceroute, className, addressFamily }: Props) {
+  const { t } = useI18n()
   const [info, setInfo] = useState<MyIPResult | null>(null)
 
   useEffect(() => {
@@ -27,12 +31,14 @@ export function VisitorBadge({ onTraceroute, className }: Props) {
   const isp = displayISP(info)
   const city = info.city?.trim() ?? ''
   const cc = info.country_code?.trim().toLocaleUpperCase('en-US') ?? ''
-  const titleParts = [info.ip, isp, city, info.country?.trim() || cc].filter(Boolean)
+  const familyError = addressFamilyError({ address_family: addressFamily }, info.ip)
+  const titleParts = [info.ip, isp, city, info.country?.trim() || cc, familyError && t(familyError)].filter(Boolean)
 
   return (
     <button
       type="button"
-      onClick={() => onTraceroute(info.ip)}
+      aria-disabled={familyError ? true : undefined}
+      onClick={() => { if (!familyError) onTraceroute(info.ip) }}
       title={titleParts.join(' • ')}
       className={cn(
         'visitor-ip-badge inline-flex w-fit max-w-full h-7 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-semibold leading-none',

@@ -13,7 +13,8 @@ import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
 import { copyToClipboard } from '@/lib/clipboard'
 import { useI18n } from '@/contexts/i18n-context'
-import type { Node } from '@/types/domain'
+import { AddressFamilyBadge } from '@/components/query/address-family-badge'
+import type { AddressFamily, Node } from '@/types/domain'
 
 const SUPPORTED_NODE_CMDS = new Set(['ping', 'traceroute', 'bgp_route'])
 
@@ -37,7 +38,7 @@ export function NodesPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editNode, setEditNode] = useState<Node | null>(null)
-  const [form, setForm] = useState({ name: '', description: '', type: 'standalone' as string, city: '', country: '', lat: '', lon: '', agent_url: '', agent_token: '', active: true, enabled_cmds: ['ping', 'traceroute', 'bgp_route'] as string[] })
+  const [form, setForm] = useState({ name: '', description: '', type: 'standalone' as string, city: '', country: '', lat: '', lon: '', agent_url: '', agent_token: '', active: true, enabled_cmds: ['ping', 'traceroute', 'bgp_route'] as string[], address_family: 'dual' as AddressFamily })
   const [tokenCopied, setTokenCopied] = useState(false)
 
   const allCmds = [
@@ -61,21 +62,21 @@ export function NodesPage() {
   function openCreate() {
     setEditNode(null)
     setTokenCopied(false)
-    setForm({ name: '', description: '', type: 'standalone', city: '', country: '', lat: '', lon: '', agent_url: '', agent_token: '', active: true, enabled_cmds: ['ping', 'traceroute', 'bgp_route'] })
+    setForm({ name: '', description: '', type: 'standalone', city: '', country: '', lat: '', lon: '', agent_url: '', agent_token: '', active: true, enabled_cmds: ['ping', 'traceroute', 'bgp_route'], address_family: 'dual' })
     setDialogOpen(true)
   }
 
   function openEdit(node: Node) {
     setEditNode(node)
     setTokenCopied(false)
-    setForm({ name: node.name, description: node.description, type: node.type, city: node.city || '', country: node.country || '', lat: node.lat != null ? String(node.lat) : '', lon: node.lon != null ? String(node.lon) : '', agent_url: node.agent_url, agent_token: node.agent_token || '', active: node.active, enabled_cmds: nodeCommands(node) })
+    setForm({ name: node.name, description: node.description, type: node.type, city: node.city || '', country: node.country || '', lat: node.lat != null ? String(node.lat) : '', lon: node.lon != null ? String(node.lon) : '', agent_url: node.agent_url, agent_token: node.agent_token || '', active: node.active, enabled_cmds: nodeCommands(node), address_family: node.address_family || 'dual' })
     setDialogOpen(true)
   }
 
   async function handleSave() {
     setSaving(true)
     try {
-      const body: Record<string, unknown> = { name: form.name, description: form.description, type: form.type, city: form.city, country: form.country, agent_url: form.agent_url, agent_token: form.agent_token, active: form.active, enabled_cmds: normalizeEnabledCmds(form.enabled_cmds) }
+      const body: Record<string, unknown> = { name: form.name, description: form.description, type: form.type, city: form.city, country: form.country, agent_url: form.agent_url, agent_token: form.agent_token, active: form.active, enabled_cmds: normalizeEnabledCmds(form.enabled_cmds), address_family: form.address_family }
       const lat = parseFloat(form.lat)
       const lon = parseFloat(form.lon)
       body.lat = isNaN(lat) ? null : lat
@@ -150,7 +151,7 @@ export function NodesPage() {
         <TableBody>
           {nodes.map(n => (
             <TableRow key={n.id}>
-              <TableCell><div className="font-medium">{n.name}</div><div className="text-xs text-muted-foreground">{n.description}</div></TableCell>
+              <TableCell><div className="font-medium">{n.name}<AddressFamilyBadge node={n} /></div><div className="text-xs text-muted-foreground">{n.description}</div></TableCell>
               <TableCell className="hidden md:table-cell"><div className="text-sm">{n.city}{n.country ? ", " + n.country : ""}</div></TableCell>
               <TableCell><Badge variant="outline">{n.type}</Badge></TableCell>
               <TableCell><Badge variant={n.active ? 'success' : 'destructive'}>{n.active ? t('admin.active') : t('admin.inactive')}</Badge></TableCell>
@@ -183,7 +184,7 @@ export function NodesPage() {
       </AdminPanel>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-xl max-h-[90dvh] overflow-y-auto">
           <DialogHeader><DialogTitle>{editNode ? t('admin.edit_node') : t('admin.add_node')}</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2"><Label>{t('admin.name')}</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
@@ -253,6 +254,18 @@ export function NodesPage() {
                 </div>
               </>
             )}
+            <div className="space-y-2">
+              <Label htmlFor="node-address-family">{t('admin.address_family')}</Label>
+              <Select value={form.address_family} onValueChange={v => setForm({ ...form, address_family: v as AddressFamily })}>
+                <SelectTrigger id="node-address-family"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="dual">{t('family.dual')}</SelectItem>
+                  <SelectItem value="ipv4">{t('family.ipv4_only')}</SelectItem>
+                  <SelectItem value="ipv6">{t('family.ipv6_only')}</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{t('admin.address_family_hint')}</p>
+            </div>
             <div className="space-y-2">
               <Label>{t('admin.enabled_commands')}</Label>
               <div className="flex flex-wrap gap-2">

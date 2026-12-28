@@ -4,13 +4,16 @@ import type { LucideIcon } from 'lucide-react'
 import { useI18n } from '@/contexts/i18n-context'
 import { listQueryHistory, type QueryHistoryRecord } from '@/lib/query-history-db'
 import { dedupeQueryHistory } from '@/lib/query-history-search'
-import type { QuickQuery } from '@/types/domain'
+import type { Node, QuickQuery } from '@/types/domain'
+import { addressFamilyError } from '@/lib/address-family'
 
 /** Recent queries carry no description, so more of them fit than quick-start cards. */
 const RECENT_LIMIT = 8
 
 interface Props {
   onQuickStart: (command: string, target: string, nodeId?: number | null) => void
+  nodes?: Node[]
+  selectedNodeId?: string
 }
 
 const iconByCommand: Record<string, LucideIcon> = {
@@ -31,10 +34,10 @@ const commandLabelKeys: Record<string, string> = {
   bgp_route: 'cmd.bgp_route',
 }
 
-export function QueryHomeEmpty({ onQuickStart }: Props) {
+export function QueryHomeEmpty({ onQuickStart, nodes = [], selectedNodeId = '' }: Props) {
   const { t } = useI18n()
-  const [items, setItems] = useState<QuickQuery[]>([])
-  const [recent, setRecent] = useState<QueryHistoryRecord[]>([])
+  const [allItems, setItems] = useState<QuickQuery[]>([])
+  const [allRecent, setRecent] = useState<QueryHistoryRecord[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -50,6 +53,13 @@ export function QueryHomeEmpty({ onQuickStart }: Props) {
       .then(entries => setRecent(dedupeQueryHistory(entries, RECENT_LIMIT)))
       .catch(() => setRecent([]))
   }, [])
+
+  const allowed = (target: string, nodeId?: number | null) => {
+    const node = nodes.find(n => n.id === nodeId) ?? nodes.find(n => String(n.id) === selectedNodeId)
+    return !addressFamilyError(node, target)
+  }
+  const items = allItems.filter(item => allowed(item.target, item.node_id))
+  const recent = allRecent.filter(entry => allowed(entry.target, entry.nodeId))
 
   if (loading || (items.length === 0 && recent.length === 0)) {
     return null

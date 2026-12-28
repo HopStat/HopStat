@@ -228,16 +228,16 @@ func (h *Handler) SubmitQuery() gin.HandlerFunc {
 		}
 
 		// V-01b: Check node's enabled commands (memory cache, no DB round-trip)
-		if node, ok := sitecache.NodeByID(req.NodeID); ok {
-			if !node.CanExecute(domain.CommandType(req.Command)) {
-				c.JSON(http.StatusBadRequest, gin.H{
-					"error":      engine.SanitizeErrorMsg(domain.ErrCommandDisabled),
-					"error_code": engine.ClassifyError(domain.ErrCommandDisabled),
-				})
-				return
-			}
-		} else {
+		node, ok := sitecache.NodeByID(req.NodeID)
+		if !ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+		if !node.CanExecute(domain.CommandType(req.Command)) {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error":      engine.SanitizeErrorMsg(domain.ErrCommandDisabled),
+				"error_code": engine.ClassifyError(domain.ErrCommandDisabled),
+			})
 			return
 		}
 
@@ -258,7 +258,7 @@ func (h *Handler) SubmitQuery() gin.HandlerFunc {
 		}
 
 		resolveCtx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
-		resolvedTarget, resolveErr := target.ValidateQueryTarget(resolveCtx, req.Command, req.Target)
+		resolvedTarget, resolveErr := target.ValidateQueryTargetFor(resolveCtx, req.Command, req.Target, node.AddressFamily)
 		cancel()
 		if resolveErr != nil {
 			c.JSON(http.StatusBadRequest, gin.H{
@@ -612,20 +612,23 @@ func ListAllNodes(db *sql.DB, credKey string) gin.HandlerFunc {
 	}
 }
 
+const invalidAddressFamily = "invalid address_family. Must be one of: dual, ipv4, ipv6"
+
 func CreateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
-			Name        string   `json:"name" binding:"required"`
-			Description string   `json:"description"`
-			Type        string   `json:"type" binding:"required"`
-			City        string   `json:"city"`
-			Country     string   `json:"country"`
-			Lat         *float64 `json:"lat"`
-			Lon         *float64 `json:"lon"`
-			Active      bool     `json:"active"`
-			EnabledCmds []string `json:"enabled_cmds"`
-			AgentURL    string   `json:"agent_url"`
-			AgentToken  string   `json:"agent_token"`
+			Name          string   `json:"name" binding:"required"`
+			Description   string   `json:"description"`
+			Type          string   `json:"type" binding:"required"`
+			City          string   `json:"city"`
+			Country       string   `json:"country"`
+			Lat           *float64 `json:"lat"`
+			Lon           *float64 `json:"lon"`
+			Active        bool     `json:"active"`
+			EnabledCmds   []string `json:"enabled_cmds"`
+			AddressFamily string   `json:"address_family"`
+			AgentURL      string   `json:"agent_url"`
+			AgentToken    string   `json:"agent_token"`
 		}
 
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -648,23 +651,30 @@ func CreateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 			return
 		}
 
+		family, ok := domain.ParseAddressFamily(req.AddressFamily)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": invalidAddressFamily})
+			return
+		}
+
 		enabledCmds := domain.NormalizeEnabledCmdStrings(req.EnabledCmds)
 		if len(enabledCmds) == 0 {
 			enabledCmds = domain.DefaultEnabledCmds()
 		}
 
 		node := &domain.Node{
-			Name:        req.Name,
-			Description: req.Description,
-			Type:        domain.NodeType(req.Type),
-			City:        req.City,
-			Country:     req.Country,
-			Lat:         req.Lat,
-			Lon:         req.Lon,
-			Active:      req.Active,
-			EnabledCmds: enabledCmds,
-			AgentURL:    req.AgentURL,
-			AgentToken:  req.AgentToken,
+			Name:          req.Name,
+			Description:   req.Description,
+			Type:          domain.NodeType(req.Type),
+			City:          req.City,
+			Country:       req.Country,
+			Lat:           req.Lat,
+			Lon:           req.Lon,
+			Active:        req.Active,
+			EnabledCmds:   enabledCmds,
+			AddressFamily: family,
+			AgentURL:      req.AgentURL,
+			AgentToken:    req.AgentToken,
 		}
 
 		repo := repo.NewNodeRepo(db, credKey)
@@ -693,17 +703,18 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 
 		// Pointers tell an omitted field from one the admin deliberately cleared.
 		var req struct {
-			Name        string          `json:"name"`
-			Description *string         `json:"description"`
-			Type        string          `json:"type"`
-			City        *string         `json:"city"`
-			Country     *string         `json:"country"`
-			Lat         json.RawMessage `json:"lat"`
-			Lon         json.RawMessage `json:"lon"`
-			Active      *bool           `json:"active"`
-			EnabledCmds []string        `json:"enabled_cmds"`
-			AgentURL    *string         `json:"agent_url"`
-			AgentToken  string          `json:"agent_token"`
+			Name          string          `json:"name"`
+			Description   *string         `json:"description"`
+			Type          string          `json:"type"`
+			City          *string         `json:"city"`
+			Country       *string         `json:"country"`
+			Lat           json.RawMessage `json:"lat"`
+			Lon           json.RawMessage `json:"lon"`
+			Active        *bool           `json:"active"`
+			EnabledCmds   []string        `json:"enabled_cmds"`
+			AddressFamily *string         `json:"address_family"`
+			AgentURL      *string         `json:"agent_url"`
+			AgentToken    string          `json:"agent_token"`
 		}
 
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -754,6 +765,14 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 				return
 			}
 			node.EnabledCmds = enabledCmds
+		}
+		if req.AddressFamily != nil {
+			family, ok := domain.ParseAddressFamily(*req.AddressFamily)
+			if !ok {
+				c.JSON(http.StatusBadRequest, gin.H{"error": invalidAddressFamily})
+				return
+			}
+			node.AddressFamily = family
 		}
 		if req.AgentURL != nil {
 			node.AgentURL = *req.AgentURL

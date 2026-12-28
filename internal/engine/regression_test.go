@@ -83,3 +83,33 @@ func TestLookupPathASUnknown(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+func TestExecuteHonorsAddressFamily(t *testing.T) {
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(domain.PingResult{PacketsSent: 1, PacketsRecv: 1})
+	}))
+	defer agent.Close()
+	node := lgNode(1, agent.URL)
+	node.AddressFamily = domain.FamilyIPv6
+	other := lgNode(2, agent.URL)
+	other.AddressFamily = domain.FamilyIPv4
+	repo := &activeNodeRepo{idNodeRepo: &idNodeRepo{nodes: map[int64]*domain.Node{1: node}}, active: []*domain.Node{node, other}}
+	e := New(&QueryConfig{MaxConcurrent: 1, DefaultTimeoutSec: 5}, repo, nil, nil, nil, nil, 0)
+
+	result, err := e.Execute(context.Background(), &domain.Query{ID: "q", NodeID: 1, Command: domain.CmdPing, Target: "8.8.8.8"})
+	if err != domain.ErrIPv6Only || result.ErrorCode != "IPV6_ONLY" || result.ErrorMsg != domain.ErrIPv6Only.Error() {
+		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	result, err = e.Execute(context.Background(), &domain.Query{ID: "q", NodeID: 1, Command: domain.CmdPing, Target: "2001:4860::1", Options: domain.QueryOptions{PingCount: 1}})
+	if err != nil || result.Status != domain.StatusDone {
+		t.Fatalf("result = %+v, err = %v", result, err)
+	}
+	if paths := e.buildNodeASPathMap(context.Background(), "2001:4860::1"); paths != nil {
+		t.Fatalf("map includes an incompatible node: %+v", paths)
+	}
+	for err, code := range map[error]string{domain.ErrIPv4Only: "IPV4_ONLY", domain.ErrNoIPv4Record: "NO_IPV4_RECORD", domain.ErrNoIPv6Record: "NO_IPV6_RECORD"} {
+		if got := ClassifyError(err); got != code {
+			t.Errorf("ClassifyError(%v) = %s", err, got)
+		}
+	}
+}

@@ -142,6 +142,7 @@ func migrationsList() []string {
 		migrationV19,
 		migrationV20,
 		migrationV21,
+		migrationV22,
 	}
 }
 
@@ -154,6 +155,9 @@ func applyMigration(tx *sql.Tx, version int, sql string) error {
 	}
 	if version == 19 {
 		return migrateQuickQueryNodeID(tx)
+	}
+	if version == 22 {
+		return addColumnIfMissing(tx, "nodes", "address_family", `ALTER TABLE nodes ADD COLUMN address_family TEXT NOT NULL DEFAULT 'dual'`)
 	}
 	if version == 20 {
 		return migrateBGPNeighborPassiveMode(tx)
@@ -445,6 +449,8 @@ const migrationV19 = `SELECT 1`
 
 const migrationV20 = `SELECT 1`
 
+const migrationV22 = `SELECT 1`
+
 // migrationV21 keeps the outcome of the last finished query per node, command and target,
 // so a shared query link can be previewed with what it found (see internal/sharepreview).
 const migrationV21 = `
@@ -482,21 +488,25 @@ func migrateBGPNeighborPassiveMode(tx *sql.Tx) error {
 }
 
 func migrateQuickQueryNodeID(tx *sql.Tx) error {
-	exists, err := tableExistsTx(tx, "quick_queries")
+	return addColumnIfMissing(tx, "quick_queries", "node_id", `ALTER TABLE quick_queries ADD COLUMN node_id INTEGER`)
+}
+
+func addColumnIfMissing(tx *sql.Tx, table, column, alter string) error {
+	exists, err := tableExistsTx(tx, table)
 	if err != nil {
 		return err
 	}
 	if !exists {
 		return nil
 	}
-	hasCol, err := tableHasColumnTx(tx, "quick_queries", "node_id")
+	hasCol, err := tableHasColumnTx(tx, table, column)
 	if err != nil {
 		return err
 	}
 	if hasCol {
 		return nil
 	}
-	_, err = tx.Exec(`ALTER TABLE quick_queries ADD COLUMN node_id INTEGER`)
+	_, err = tx.Exec(alter)
 	return err
 }
 

@@ -191,6 +191,10 @@ func agentBGPRoute(cfg *config.Config, bgpMgr *bgp.SessionManager, geoDB *geo.Ge
 			c.JSON(403, gin.H{"error": domain.ErrCommandDisabled.Error(), "raw": ""})
 			return
 		}
+		if err := node.AddressFamily.CheckTarget(req.Prefix); err != nil {
+			c.JSON(403, gin.H{"error": err.Error(), "raw": ""})
+			return
+		}
 		if bgpMgr != nil && bgpMgr.IsReady() && agentHasBGPNeighbors(bgpMgr, node.ID) {
 			result, err := agentBuildBGPRouteFn(c.Request.Context(), bgpMgr, node.ID, req.Prefix)
 			if err != nil {

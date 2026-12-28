@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { PageHeader } from '@/components/ui/page-header'
 import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
+import { addressFamilyError } from '@/lib/address-family'
 import { useI18n } from '@/contexts/i18n-context'
 import type { Node, QuickQuery } from '@/types/domain'
 
@@ -62,6 +63,11 @@ export function QuickQueriesPage() {
   }
 
   async function handleSave() {
+    const familyError = addressFamilyError(nodes.find(n => String(n.id) === form.node_id), form.target)
+    if (familyError) {
+      alert(t(familyError))
+      return
+    }
     setSaving(true)
     try {
       const body = {

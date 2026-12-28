@@ -5,6 +5,7 @@ import { VisitorBadge } from '@/components/query/visitor-badge'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/contexts/theme-context'
 import { cn } from '@/lib/utils'
+import type { AddressFamily } from '@/types/domain'
 
 interface Props {
   siteName: string
@@ -12,9 +13,10 @@ interface Props {
   logoPath?: string
   onTraceroute: (ip: string) => void
   onHomeClick: () => void
+  addressFamily?: AddressFamily
 }
 
-export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute, onHomeClick }: Props) {
+export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute, onHomeClick, addressFamily }: Props) {
   const { theme, toggleTheme } = useTheme()
   const hasLogo = Boolean(logoPath?.trim())
 
@@ -75,7 +77,7 @@ export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute,
             <div className="query-header__line-row" aria-hidden="true">
               <span className="query-header__rule-lead" />
               <div className="query-header__line-end">
-                <VisitorBadge onTraceroute={onTraceroute} className="query-header__rule-ip shrink-0" />
+                <VisitorBadge onTraceroute={onTraceroute} addressFamily={addressFamily} className="query-header__rule-ip shrink-0" />
                 <div className="query-header__toolbar query-header__toolbar--desktop">
                   {headerToolbar}
                 </div>
@@ -99,7 +101,7 @@ export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute,
         </div>
 
         <div className="query-header__visitor-mobile">
-          <VisitorBadge onTraceroute={onTraceroute} className="max-w-full" />
+          <VisitorBadge onTraceroute={onTraceroute} addressFamily={addressFamily} className="max-w-full" />
         </div>
       </div>
     </header>

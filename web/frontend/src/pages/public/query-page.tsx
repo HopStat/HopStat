@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { QueryForm, type QueryFormHandle } from '@/components/query/query-form'
 import { QueryHeader } from '@/components/query/query-header'
@@ -8,7 +8,7 @@ import { ResultContainer } from '@/components/results/result-container'
 import { useSettings } from '@/contexts/settings-context'
 import { scrollResultsBelowSticky } from '@/lib/mobile-viewport'
 import { buildQueryPath, buildShareUrl, parseQueryLocation } from '@/lib/query-share'
-import type { QuerySubmitMeta } from '@/types/domain'
+import type { Node, QuerySubmitMeta } from '@/types/domain'
 
 export function QueryPage() {
   const [queryMeta, setQueryMeta] = useState<QuerySubmitMeta | null>(null)
@@ -16,6 +16,9 @@ export function QueryPage() {
   const [initialQuery] = useState(() =>
     parseQueryLocation(window.location.pathname, window.location.search),
   )
+  const [nodeState, setNodeState] = useState<{ nodes: Node[]; selectedNodeId: string }>({ nodes: [], selectedNodeId: '' })
+  const handleNodesChange = useCallback((nodes: Node[], selectedNodeId: string) => setNodeState({ nodes, selectedNodeId }), [])
+  const selectedNode = nodeState.nodes.find(n => String(n.id) === nodeState.selectedNodeId)
   const formRef = useRef<QueryFormHandle>(null)
   const stickyRef = useRef<HTMLDivElement>(null)
   const resultsRef = useRef<HTMLDivElement>(null)
@@ -99,6 +102,7 @@ export function QueryPage() {
                 siteDescription={settings.site_description}
                 logoPath={settings.logo_path}
                 onTraceroute={handleTraceroute}
+                addressFamily={selectedNode?.address_family}
                 onHomeClick={goHome}
               />
             </div>
@@ -106,6 +110,7 @@ export function QueryPage() {
               <QueryForm
                 ref={formRef}
                 onQuerySubmit={handleQuerySubmit}
+                onNodesChange={handleNodesChange}
                 initialQuery={initialQuery}
                 showNodeSelect
                 showFormHint={!showResultsPanel}
@@ -117,7 +122,7 @@ export function QueryPage() {
 
       <div className="query-sticky-inner">
         {!showResultsPanel && (
-          <QueryHomeEmpty onQuickStart={handleQuickStart} />
+          <QueryHomeEmpty onQuickStart={handleQuickStart} nodes={nodeState.nodes} selectedNodeId={nodeState.selectedNodeId} />
         )}
 
         {showResultsPanel && (

@@ -92,19 +92,20 @@ func (r *nodeRepo) Create(ctx context.Context, node *domain.Node) (*domain.Node,
 		return nil, err
 	}
 	created, err := r.q.CreateNode(ctx, &queries.Node{
-		Name:         node.Name,
-		Description:  node.Description,
-		Type:         string(node.Type),
-		City:         node.City,
-		Country:      node.Country,
-		Lat:          nullFloat64(node.Lat),
-		Lon:          nullFloat64(node.Lon),
-		CredentialID: nullInt64(node.CredentialID),
-		Active:       boolToInt(node.Active),
-		IsDefault:    boolToInt(node.IsDefault),
-		EnabledCmds:  string(enabledCmds),
-		AgentURL:     node.AgentURL,
-		AgentToken:   token,
+		Name:          node.Name,
+		Description:   node.Description,
+		Type:          string(node.Type),
+		City:          node.City,
+		Country:       node.Country,
+		Lat:           nullFloat64(node.Lat),
+		Lon:           nullFloat64(node.Lon),
+		CredentialID:  nullInt64(node.CredentialID),
+		Active:        boolToInt(node.Active),
+		IsDefault:     boolToInt(node.IsDefault),
+		EnabledCmds:   string(enabledCmds),
+		AddressFamily: string(domain.NormalizeAddressFamily(node.AddressFamily)),
+		AgentURL:      node.AgentURL,
+		AgentToken:    token,
 	})
 	if err != nil {
 		return nil, err
@@ -136,20 +137,21 @@ func (r *nodeRepo) Update(ctx context.Context, node *domain.Node) (*domain.Node,
 		return nil, err
 	}
 	updated, err := r.q.UpdateNode(ctx, &queries.Node{
-		ID:           node.ID,
-		Name:         node.Name,
-		Description:  node.Description,
-		Type:         string(node.Type),
-		City:         node.City,
-		Country:      node.Country,
-		Lat:          nullFloat64(node.Lat),
-		Lon:          nullFloat64(node.Lon),
-		Active:       boolToInt(node.Active),
-		IsDefault:    boolToInt(node.IsDefault),
-		EnabledCmds:  string(enabledCmds),
-		AgentURL:     node.AgentURL,
-		CredentialID: nullInt64(node.CredentialID),
-		AgentToken:   token,
+		ID:            node.ID,
+		Name:          node.Name,
+		Description:   node.Description,
+		Type:          string(node.Type),
+		City:          node.City,
+		Country:       node.Country,
+		Lat:           nullFloat64(node.Lat),
+		Lon:           nullFloat64(node.Lon),
+		Active:        boolToInt(node.Active),
+		IsDefault:     boolToInt(node.IsDefault),
+		EnabledCmds:   string(enabledCmds),
+		AddressFamily: string(domain.NormalizeAddressFamily(node.AddressFamily)),
+		AgentURL:      node.AgentURL,
+		CredentialID:  nullInt64(node.CredentialID),
+		AgentToken:    token,
 	})
 	if err != nil {
 		return nil, err
@@ -225,16 +227,17 @@ func mapNodes(rows []queries.Node) []*domain.Node {
 
 func mapNode(r *queries.Node) *domain.Node {
 	n := &domain.Node{
-		ID:          r.ID,
-		Name:        r.Name,
-		Description: r.Description,
-		Type:        domain.NodeType(r.Type),
-		City:        r.City,
-		Country:     r.Country,
-		Active:      r.Active == 1,
-		IsDefault:   r.IsDefault == 1,
-		AgentURL:    r.AgentURL,
-		AgentToken:  r.AgentToken,
+		ID:            r.ID,
+		Name:          r.Name,
+		Description:   r.Description,
+		Type:          domain.NodeType(r.Type),
+		City:          r.City,
+		Country:       r.Country,
+		Active:        r.Active == 1,
+		IsDefault:     r.IsDefault == 1,
+		AgentURL:      r.AgentURL,
+		AgentToken:    r.AgentToken,
+		AddressFamily: domain.NormalizeAddressFamily(domain.AddressFamily(r.AddressFamily)),
 	}
 	if r.Lat.Valid {
 		n.Lat = &r.Lat.Float64

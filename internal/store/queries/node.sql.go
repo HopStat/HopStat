@@ -6,31 +6,32 @@ import (
 )
 
 type Node struct {
-	ID           int64
-	Name         string
-	Description  string
-	Type         string
-	City         string
-	Country      string
-	Lat          sql.NullFloat64
-	Lon          sql.NullFloat64
-	CredentialID sql.NullInt64
-	Active       int
-	IsDefault    int
-	EnabledCmds  string
-	BGPConfig    sql.NullString
-	AgentURL     string
-	AgentToken   string
-	CreatedAt    string
-	UpdatedAt    string
+	ID            int64
+	Name          string
+	Description   string
+	Type          string
+	City          string
+	Country       string
+	Lat           sql.NullFloat64
+	Lon           sql.NullFloat64
+	CredentialID  sql.NullInt64
+	Active        int
+	IsDefault     int
+	EnabledCmds   string
+	BGPConfig     sql.NullString
+	AgentURL      string
+	AgentToken    string
+	CreatedAt     string
+	UpdatedAt     string
+	AddressFamily string
 }
 
-const nodeCols = `id, name, description, type, city, country, lat, lon, credential_id, active, is_default, enabled_cmds, bgp_config, agent_url, agent_token, created_at, updated_at`
+const nodeCols = `id, name, description, type, city, country, lat, lon, credential_id, active, is_default, enabled_cmds, bgp_config, agent_url, agent_token, created_at, updated_at, address_family`
 
 func scanNode(scanner interface{ Scan(...interface{}) error }, n *Node) error {
 	return scanner.Scan(&n.ID, &n.Name, &n.Description, &n.Type, &n.City, &n.Country,
 		&n.Lat, &n.Lon, &n.CredentialID, &n.Active, &n.IsDefault, &n.EnabledCmds, &n.BGPConfig,
-		&n.AgentURL, &n.AgentToken, &n.CreatedAt, &n.UpdatedAt)
+		&n.AgentURL, &n.AgentToken, &n.CreatedAt, &n.UpdatedAt, &n.AddressFamily)
 }
 
 func (q *Queries) GetAllNodes(ctx context.Context) ([]Node, error) {
@@ -89,10 +90,10 @@ func (q *Queries) GetNodeByID(ctx context.Context, id int64) (*Node, error) {
 func (q *Queries) CreateNode(ctx context.Context, arg *Node) (*Node, error) {
 	result, err := q.db.ExecContext(ctx, `
 		INSERT INTO nodes (name, description, type, city, country, lat, lon, credential_id, active, is_default, enabled_cmds,
-		                   bgp_config, agent_url, agent_token, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		                   bgp_config, agent_url, agent_token, address_family, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, arg.Name, arg.Description, arg.Type, arg.City, arg.Country, arg.Lat, arg.Lon, arg.CredentialID,
-		arg.Active, arg.IsDefault, arg.EnabledCmds, arg.BGPConfig, arg.AgentURL, arg.AgentToken)
+		arg.Active, arg.IsDefault, arg.EnabledCmds, arg.BGPConfig, arg.AgentURL, arg.AgentToken, arg.AddressFamily)
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +108,10 @@ func (q *Queries) UpdateNode(ctx context.Context, arg *Node) (*Node, error) {
 	_, err := q.db.ExecContext(ctx, `
 		UPDATE nodes SET name = ?, description = ?, type = ?, city = ?, country = ?, lat = ?, lon = ?,
 		                 credential_id = ?, active = ?, is_default = ?, enabled_cmds = ?, bgp_config = ?, agent_url = ?,
-		                 agent_token = ?, updated_at = CURRENT_TIMESTAMP
+		                 agent_token = ?, address_family = ?, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
 	`, arg.Name, arg.Description, arg.Type, arg.City, arg.Country, arg.Lat, arg.Lon,
-		arg.CredentialID, arg.Active, arg.IsDefault, arg.EnabledCmds, arg.BGPConfig, arg.AgentURL, arg.AgentToken, arg.ID)
+		arg.CredentialID, arg.Active, arg.IsDefault, arg.EnabledCmds, arg.BGPConfig, arg.AgentURL, arg.AgentToken, arg.AddressFamily, arg.ID)
 	if err != nil {
 		return nil, err
 	}

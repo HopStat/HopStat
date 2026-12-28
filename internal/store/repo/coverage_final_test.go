@@ -275,9 +275,9 @@ func TestNodeRepoCreateSetDefaultFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at"}
+	cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at", "address_family"}
 	mock.ExpectExec("INSERT INTO nodes").WillReturnResult(sqlmock.NewResult(5, 1))
-	mock.ExpectQuery("SELECT .+ FROM nodes WHERE id").WillReturnRows(sqlmock.NewRows(cols).AddRow(5, "x", "", "standalone", "", "", nil, nil, nil, 1, 1, "[]", nil, "", "", "now", "now"))
+	mock.ExpectQuery("SELECT .+ FROM nodes WHERE id").WillReturnRows(sqlmock.NewRows(cols).AddRow(5, "x", "", "standalone", "", "", nil, nil, nil, 1, 1, "[]", nil, "", "", "now", "now", "dual"))
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE nodes SET is_default = 0").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("UPDATE nodes SET is_default = 1 WHERE id").WillReturnError(errors.New("set default failed"))
@@ -294,9 +294,9 @@ func TestNodeRepoCreateEnsureDefaultFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at"}
+	cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at", "address_family"}
 	mock.ExpectExec("INSERT INTO nodes").WillReturnResult(sqlmock.NewResult(5, 1))
-	mock.ExpectQuery("SELECT .+ FROM nodes WHERE id").WillReturnRows(sqlmock.NewRows(cols).AddRow(5, "x", "", "standalone", "", "", nil, nil, nil, 1, 0, "[]", nil, "", "", "now", "now"))
+	mock.ExpectQuery("SELECT .+ FROM nodes WHERE id").WillReturnRows(sqlmock.NewRows(cols).AddRow(5, "x", "", "standalone", "", "", nil, nil, nil, 1, 0, "[]", nil, "", "", "now", "now", "dual"))
 	mock.ExpectQuery("SELECT .+ FROM nodes ORDER BY name").WillReturnError(errors.New("get all failed"))
 	repo := NewNodeRepo(db, testCredKey)
 	_, err = repo.Create(context.Background(), &domain.Node{Name: "x", Type: domain.NodeTypeStandalone, Active: true})
@@ -311,8 +311,8 @@ func TestNodeRepoGetActiveAfterEnsureDefaultFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at"}
-	mock.ExpectQuery("SELECT .+ FROM nodes ORDER BY name").WillReturnRows(sqlmock.NewRows(cols).AddRow(1, "a", "", "standalone", "", "", nil, nil, nil, 1, 0, "[]", nil, "", "", "now", "now"))
+	cols := []string{"id", "name", "description", "type", "city", "country", "lat", "lon", "credential_id", "active", "is_default", "enabled_cmds", "bgp_config", "agent_url", "agent_token", "created_at", "updated_at", "address_family"}
+	mock.ExpectQuery("SELECT .+ FROM nodes ORDER BY name").WillReturnRows(sqlmock.NewRows(cols).AddRow(1, "a", "", "standalone", "", "", nil, nil, nil, 1, 0, "[]", nil, "", "", "now", "now", "dual"))
 	mock.ExpectBegin()
 	mock.ExpectExec("UPDATE nodes SET is_default = 0").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("UPDATE nodes SET is_default = 1 WHERE id").WillReturnResult(sqlmock.NewResult(0, 1))

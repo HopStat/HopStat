@@ -133,3 +133,18 @@ EOF`,
 		t.Fatalf("res = %+v err = %v", res, err)
 	}
 }
+
+func TestDriverHonorsAddressFamily(t *testing.T) {
+	d := regressionDriver(t)
+	d.node.AddressFamily = domain.FamilyIPv6
+	ctx := context.Background()
+	if _, err := d.Ping(ctx, "8.8.8.8", 1); err != domain.ErrIPv6Only {
+		t.Errorf("ping err = %v", err)
+	}
+	if _, err := d.Traceroute(ctx, "8.8.8.8", 1); err != domain.ErrIPv6Only {
+		t.Errorf("traceroute err = %v", err)
+	}
+	if _, err := d.BGPRoute(ctx, "8.8.8.0/24"); err != domain.ErrIPv6Only {
+		t.Errorf("bgp err = %v", err)
+	}
+}

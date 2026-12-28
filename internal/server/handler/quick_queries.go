@@ -110,7 +110,7 @@ func CreateQuickQuery(db *sql.DB) gin.HandlerFunc {
 		if active {
 			activeInt = 1
 		}
-		nodeID, nodeErr := quickQueryNodeIDFromRequest(db, c, req.NodeID)
+		nodeID, nodeErr := quickQueryNodeIDFromRequest(db, c, req.NodeID, target)
 		if nodeErr != "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": nodeErr})
 			return
@@ -182,7 +182,7 @@ func UpdateQuickQuery(db *sql.DB) gin.HandlerFunc {
 		if req.Active {
 			activeInt = 1
 		}
-		nodeID, nodeErr := quickQueryNodeIDFromRequest(db, c, req.NodeID)
+		nodeID, nodeErr := quickQueryNodeIDFromRequest(db, c, req.NodeID, target)
 		if nodeErr != "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": nodeErr})
 			return
@@ -272,7 +272,7 @@ func mapQuickQuery(item *queries.QuickQuery) domain.QuickQuery {
 	return out
 }
 
-func quickQueryNodeIDFromRequest(db *sql.DB, c *gin.Context, nodeID *int64) (sql.NullInt64, string) {
+func quickQueryNodeIDFromRequest(db *sql.DB, c *gin.Context, nodeID *int64, target string) (sql.NullInt64, string) {
 	if nodeID == nil || *nodeID <= 0 {
 		return sql.NullInt64{}, ""
 	}
@@ -283,6 +283,9 @@ func quickQueryNodeIDFromRequest(db *sql.DB, c *gin.Context, nodeID *int64) (sql
 	}
 	if node == nil {
 		return sql.NullInt64{}, "node not found"
+	}
+	if err := domain.AddressFamily(node.AddressFamily).CheckTarget(target); err != nil {
+		return sql.NullInt64{}, err.Error()
 	}
 	return sql.NullInt64{Int64: *nodeID, Valid: true}, ""
 }

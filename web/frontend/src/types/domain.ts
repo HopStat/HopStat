@@ -9,6 +9,8 @@ export interface QuerySubmitMeta {
   nodeSlug: string | null
 }
 
+export type AddressFamily = 'dual' | 'ipv4' | 'ipv6'
+
 export interface Node {
   id: number
   name: string
@@ -21,6 +23,7 @@ export interface Node {
   active: boolean
   is_default?: boolean
   enabled_cmds: string[]
+  address_family?: AddressFamily
   agent_url: string
   agent_token: string
   bgp_config: BGPConfig | null

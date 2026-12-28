@@ -477,7 +477,7 @@ func TestQuickQueryNodeIDFromRequest_DBError(t *testing.T) {
 	db.Close()
 	nodeID := int64(1)
 	c, _ := setupContext(db, http.MethodPost, "/", "")
-	_, msg := quickQueryNodeIDFromRequest(db, c, &nodeID)
+	_, msg := quickQueryNodeIDFromRequest(db, c, &nodeID, "8.8.8.8")
 	if msg == "" {
 		t.Fatal("expected error message")
 	}
