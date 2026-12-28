@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"strings"
+
 	"github.com/HopStat/HopStat/internal/domain"
 )
 
@@ -11,8 +13,8 @@ type OutputParser interface {
 }
 
 func GetParser(vendor string) OutputParser {
-	switch vendor {
-	case "cisco":
+	switch strings.ToLower(strings.TrimSpace(vendor)) {
+	case "cisco", "frr":
 		return &CiscoParser{}
 	case "juniper":
 		return &JuniperParser{}

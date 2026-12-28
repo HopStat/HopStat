@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -540,29 +539,6 @@ func TestSanitizeAndClassifyAllErrors(t *testing.T) {
 	}
 }
 
-func TestPrefetchBGPASPath(t *testing.T) {
-	agent := newAgentServer(t)
-	defer agent.Close()
-	repo := &idNodeRepo{nodes: map[int64]*domain.Node{1: lgNode(1, agent.URL)}}
-	e := New(&QueryConfig{MaxConcurrent: 4, DefaultTimeoutSec: 5}, repo, nil, testGeoDB(t), nil, nil, 65000)
-
-	// OnPartial is invoked from the query pool and from the prefetch goroutine, so
-	// the counter needs its own synchronisation.
-	var partials atomic.Int64
-	_, _ = e.Execute(context.Background(), &domain.Query{
-		ID: "q", NodeID: 1, Command: domain.CmdPing, Target: "8.8.8.8",
-		Options: domain.QueryOptions{PingCount: 1},
-	}, ExecuteOption{OnPartial: func(*domain.QueryResult) { partials.Add(1) }})
-
-	// Execute launches the AS-path prefetch on a bare goroutine and returns without
-	// waiting for it, so it would otherwise outlive this test. That was a data race
-	// while the AS lookup seam was a plain package-level var (fixed in 2cce94a); the
-	// seam is now behind setLookupASForPath/resetLookupASForPath and swapping it is
-	// atomic, so nothing races any more. Awaiting is kept regardless: it makes this
-	// test deterministic and stops a goroutine leaking into whatever runs next.
-	e.waitPrefetch()
-}
-
 func TestExecuteEmitsRawWhenNotStreamed(t *testing.T) {
 	agent := newAgentServer(t)
 	defer agent.Close()
@@ -627,11 +603,6 @@ func TestExecuteWithoutOptions(t *testing.T) {
 	}
 }
 
-func TestPrefetchBGPASPathLookupError(t *testing.T) {
-	e := New(&QueryConfig{MaxConcurrent: 4}, &mockNodeRepo{}, nil, nil, nil, nil, 0)
-	e.prefetchBGPASPath(context.Background(), errorBGPDriver{err: errors.New("fail")}, "8.8.8.8", 1, domain.NodeTypeStandalone, ExecuteOption{})
-}
-
 func TestExecuteDriverErrorsInSwitch(t *testing.T) {
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
@@ -677,34 +648,15 @@ func TestExecuteShouldStopContextDone(t *testing.T) {
 }
 
 func TestEnrichASPathSetsFlagFromCountry(t *testing.T) {
-	dir := t.TempDir()
-	blocksPath := filepath.Join(dir, "GeoLite2-ASN-Blocks-IPv4.csv")
-	if err := os.WriteFile(blocksPath, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
-0.0.0.0/0,,6252001,,0,0,1221,Telstra
-`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	locPath := filepath.Join(dir, "GeoLite2-City-Locations-en.csv")
-	if err := os.WriteFile(locPath, []byte(`geoname_id,locale_code,country_iso_code
-6252001,en,AU
-`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	g := geo.New("", "")
-	asnPath := filepath.Join(dir, "GeoLite2-ASN.mmdb")
-	if err := os.WriteFile(asnPath, []byte("x"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	g.SetPaths(asnPath, "")
-	_ = g.Reload()
-	e := New(&QueryConfig{MaxConcurrent: 4}, &mockNodeRepo{}, nil, g, nil, nil, 0)
+	e := New(&QueryConfig{MaxConcurrent: 4}, &mockNodeRepo{}, nil, geo.New("", ""), nil, nil, 0)
 	br := &domain.BGPResult{Routes: []domain.BGPRoute{{ASPath: []uint32{1221}, Best: true}}}
 	result := &domain.QueryResult{ASPath: []uint32{1221}}
 	e.enrichASPath(context.Background(), br, result, ExecuteOption{})
-	for _, info := range result.ASPathEnriched {
-		if info.ASN == 1221 && info.CountryCode != "" && info.FlagEmoji == "" {
-			t.Fatalf("expected flag emoji for country, got %+v", info)
-		}
+	if len(result.ASPathEnriched) != 1 {
+		t.Fatalf("enriched = %+v", result.ASPathEnriched)
+	}
+	if info := result.ASPathEnriched[0]; info.CountryCode != "TR" || info.FlagEmoji == "" {
+		t.Fatalf("expected country and flag, got %+v", info)
 	}
 }
 

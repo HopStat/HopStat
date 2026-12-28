@@ -43,6 +43,34 @@ func TestSplitMapNodesSortsBySource(t *testing.T) {
 	}
 }
 
+func TestSplitMapNodesRespectsCommandsAndNeighbors(t *testing.T) {
+	mgr := startedManager(t)
+	if err := mgr.AddNeighbor(&domain.BGPNeighbor{
+		ID: 1, NodeID: 1, LocalAS: 65000, RemoteAS: 65000,
+		PeeringIP: "127.0.0.1", NeighborIP: "10.0.0.1", PassiveMode: true,
+	}); err != nil {
+		t.Fatalf("add neighbor: %v", err)
+	}
+	e := New(&QueryConfig{MaxConcurrent: 4}, nil, nil, nil, mgr, nil, 0)
+	nodes := []*domain.Node{
+		lgNode(1, "http://127.0.0.1:1"),
+		lgNode(2, "http://127.0.0.1:1"),
+		{ID: 3, Name: "PING-ONLY", Type: domain.NodeTypeStandalone, EnabledCmds: []domain.CommandType{domain.CmdPing}},
+	}
+
+	old := hasActiveBGPSession
+	hasActiveBGPSession = func(_ *bgp.SessionManager, id int64) bool { return id == 3 }
+	defer func() { hasActiveBGPSession = old }()
+
+	ribNodes, agentNodes := e.splitMapNodes(nodes)
+	if len(ribNodes) != 0 {
+		t.Fatalf("rib nodes = %+v", ribNodes)
+	}
+	if len(agentNodes) != 1 || agentNodes[0].ID != 2 {
+		t.Fatalf("agent nodes = %+v", agentNodes)
+	}
+}
+
 func TestBuildNodeASPathMapRequiresReadyManagerAndRepo(t *testing.T) {
 	repo := &activeNodeRepo{idNodeRepo: &idNodeRepo{}}
 	e := New(&QueryConfig{MaxConcurrent: 4}, repo, nil, nil, nil, nil, 0)
@@ -304,5 +332,32 @@ func TestBuildNodeASPathMapResolvesNeighborNamesConcurrently(t *testing.T) {
 				t.Fatalf("round %d: path %d node name = %q, want %q", round, j, p.NodeName, want)
 			}
 		}
+	}
+}
+
+func TestBuildNodeASPathMapCountsQueriedNode(t *testing.T) {
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(domain.BGPResult{Routes: []domain.BGPRoute{
+			{Prefix: "8.8.8.0/24", ASPath: []uint32{64500, 15169}, Best: true},
+		}})
+	}))
+	defer agent.Close()
+
+	repo := &activeNodeRepo{idNodeRepo: &idNodeRepo{}, active: []*domain.Node{lgNode(1, agent.URL)}}
+	e := New(&QueryConfig{MaxConcurrent: 4}, repo, nil, nil, nil, nil, 0)
+	if got := e.buildNodeASPathMapFor(context.Background(), "8.8.8.8", 1); got != nil {
+		t.Fatalf("single queried node produced a map: %+v", got)
+	}
+	if got := e.buildNodeASPathMapFor(context.Background(), "8.8.8.8", 2); len(got) != 1 {
+		t.Fatalf("paths = %+v, want the other node", got)
+	}
+
+	repo.active = []*domain.Node{{ID: 1, Name: "BURSA", Type: domain.NodeTypeStandalone}}
+	e = New(&QueryConfig{MaxConcurrent: 4}, repo, nil, nil, startedManager(t), nil, 0)
+	old := hasActiveBGPSession
+	hasActiveBGPSession = func(*bgp.SessionManager, int64) bool { return true }
+	defer func() { hasActiveBGPSession = old }()
+	if got := e.buildNodeASPathMapFor(context.Background(), "8.8.8.8", 2); len(got) != 1 {
+		t.Fatalf("rib paths = %+v, want the other node", got)
 	}
 }

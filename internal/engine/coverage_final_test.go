@@ -41,3 +41,35 @@ func TestEnrichASPathSetsFlagEmojiFromCountry(t *testing.T) {
 		t.Fatalf("enriched = %+v", result.ASPathEnriched)
 	}
 }
+
+func TestApplyBGPASPathEnrichesMapWithoutRoute(t *testing.T) {
+	setLookupASForPath(func(_ *geo.GeoIPDB, _ context.Context, asn uint32) (*domain.ASInfo, error) {
+		return &domain.ASInfo{ASN: asn, OrgName: "Org", CountryCode: "TR"}, nil
+	})
+	t.Cleanup(resetLookupASForPath)
+	e := New(&QueryConfig{MaxConcurrent: 4}, &mockNodeRepo{}, nil, testGeoDB(t), nil, nil, 0)
+
+	result := &domain.QueryResult{ASPathNodes: []domain.NodeASPath{{NodeID: 2, ASPath: []uint32{9121, 13335}}}}
+	br := &domain.BGPResult{TargetAS: &domain.ASInfo{ASN: 13335, OrgName: "Cloudflare"}}
+	e.applyBGPASPath(context.Background(), br, "1.1.1.1", result, ExecuteOption{})
+	if len(result.ASPathEnriched) != 2 || result.ASPathEnriched[0].OrgName != "Cloudflare" || result.ASPathEnriched[1].CountryCode != "TR" {
+		t.Fatalf("enriched = %+v", result.ASPathEnriched)
+	}
+	e.enrichASPath(context.Background(), nil, result, ExecuteOption{})
+}
+
+func TestWithQueriedNode(t *testing.T) {
+	node := &domain.Node{ID: 1, Name: "A"}
+	br := &domain.BGPResult{Routes: []domain.BGPRoute{{ASPath: []uint32{1, 2}, Best: true}}}
+	if got := withQueriedNode(nil, node, br); got != nil {
+		t.Fatalf("got %v", got)
+	}
+	present := []domain.NodeASPath{{NodeID: 1}}
+	if got := withQueriedNode(present, node, br); len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+	got := withQueriedNode([]domain.NodeASPath{{NodeID: 2}}, node, br)
+	if len(got) != 2 || got[0].NodeID != 1 || len(got[0].ASPath) != 2 {
+		t.Fatalf("got %v", got)
+	}
+}

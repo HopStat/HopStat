@@ -51,38 +51,13 @@ func (platformCollector) Snapshot(ctx context.Context) (Snapshot, error) {
 	}, nil
 }
 
-type cpuSample struct {
-	idle  uint64
-	total uint64
-}
-
 func readCPUSample() (cpuSample, error) {
 	f, err := linuxOpenStat()
 	if err != nil {
 		return cpuSample{}, err
 	}
 	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	if !scanner.Scan() {
-		return cpuSample{}, fmt.Errorf("read /proc/stat: empty")
-	}
-	fields := strings.Fields(scanner.Text())
-	if len(fields) < 5 || fields[0] != "cpu" {
-		return cpuSample{}, fmt.Errorf("unexpected /proc/stat cpu line")
-	}
-
-	var total uint64
-	for i := 1; i < len(fields); i++ {
-		v, err := strconv.ParseUint(fields[i], 10, 64)
-		if err != nil {
-			return cpuSample{}, fmt.Errorf("parse /proc/stat: %w", err)
-		}
-		total += v
-	}
-	// fields[4] (idle) was already validated by the loop above.
-	idle, _ := strconv.ParseUint(fields[4], 10, 64)
-	return cpuSample{idle: idle, total: total}, scanner.Err()
+	return parseCPUSample(f)
 }
 
 func cpuPercentLinux(ctx context.Context, interval time.Duration) (float64, error) {
@@ -102,16 +77,7 @@ func cpuPercentLinux(ctx context.Context, interval time.Duration) (float64, erro
 		return 0, err
 	}
 
-	idleDelta := float64(second.idle - first.idle)
-	totalDelta := float64(second.total - first.total)
-	if totalDelta <= 0 {
-		return 0, nil
-	}
-	busy := totalDelta - idleDelta
-	if busy < 0 {
-		busy = 0
-	}
-	return busy / totalDelta * 100, nil
+	return cpuBusyPercent(first, second), nil
 }
 
 func loadAvg1Linux() (float64, error) {

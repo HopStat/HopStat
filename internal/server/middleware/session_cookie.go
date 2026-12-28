@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/HopStat/HopStat/internal/config"
 	"github.com/gin-gonic/gin"
@@ -31,7 +32,7 @@ func splitBearer(auth string) string {
 }
 
 func cookieSecure(c *gin.Context, cfg *config.Config) bool {
-	if c.Request.TLS != nil {
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
 		return true
 	}
 	return cfg != nil && cfg.Server.TLSCert != "" && cfg.Server.TLSKey != ""

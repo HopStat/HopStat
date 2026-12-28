@@ -224,28 +224,21 @@ func TestAgentHandleBGPRouteLookupError(t *testing.T) {
 }
 
 func TestAgentRunListenError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
 	cfg := testAgentConfig()
 	cfg.Server.Host = "127.0.0.1"
-	cfg.Agent.Port = 1 // privileged port likely unavailable without root
+	cfg.Agent.Port = ln.Addr().(*net.TCPAddr).Port
 	agent := New(cfg)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- agent.Run(ctx)
-	}()
-
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("Run returned error: %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		cancel()
-		if err := <-errCh; err != nil {
-			t.Fatalf("Run returned error: %v", err)
-		}
+	if err := agent.Run(ctx); err == nil {
+		t.Fatal("expected the listen error to be returned")
 	}
 }
 

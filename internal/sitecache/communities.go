@@ -20,6 +20,7 @@ type PublicCommunity struct {
 
 var (
 	communitiesMu            sync.RWMutex
+	communitiesLoadMu        sync.Mutex
 	cachedCommunities        []PublicCommunity
 	cachedCommunityRules     []*domain.CommunityRule
 	loadActiveCommunityRules = func(db *sql.DB) ([]*domain.CommunityRule, error) {
@@ -29,6 +30,8 @@ var (
 )
 
 func RefreshCommunities(db *sql.DB) error {
+	communitiesLoadMu.Lock()
+	defer communitiesLoadMu.Unlock()
 	rules, err := loadActiveCommunityRules(db)
 	if err != nil {
 		return err

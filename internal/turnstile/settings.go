@@ -107,6 +107,7 @@ func ParseHostnames(raw string) []string {
 	out := make([]string, 0, len(parts))
 	seen := map[string]struct{}{}
 	for _, part := range parts {
+		part = strings.ToLower(part)
 		if _, ok := seen[part]; ok {
 			continue
 		}

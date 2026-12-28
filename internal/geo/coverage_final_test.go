@@ -25,20 +25,6 @@ func TestBuildASNNetworkBlocksIPv6AndMissingFiles(t *testing.T) {
 	}
 }
 
-func TestCountryFromGeonameRow(t *testing.T) {
-	m := map[int64]string{1: "US"}
-	row := []string{"1.2.3.0/24", "1", "", "", "0", "0", "99", "Org"}
-	if cc := countryFromGeonameRow(row, 1, -1, m); cc != "US" {
-		t.Fatalf("cc=%q", cc)
-	}
-	if cc := countryFromGeonameRow(row, 1, -1, nil); cc != "" {
-		t.Fatalf("cc=%q", cc)
-	}
-	if cc := countryFromGeonameRow([]string{"x"}, 0, -1, m); cc != "" {
-		t.Fatalf("cc=%q", cc)
-	}
-}
-
 func TestReloadBothDBsFail(t *testing.T) {
 	dir := t.TempDir()
 	asnPath := filepath.Join(dir, "asn.mmdb")
@@ -199,16 +185,8 @@ func TestChosenSourceAndInfer(t *testing.T) {
 func TestLoadASNNetworkBlocksMissingColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "blocks.csv")
 	_ = os.WriteFile(path, []byte("bad,header\n"), 0644)
-	if _, err := loadASNNetworkBlocks(path, nil); err == nil {
+	if _, err := loadASNNetworkBlocks(path); err == nil {
 		t.Fatal("expected missing columns error")
-	}
-}
-
-func TestCountryFromGeonameRowRegistered(t *testing.T) {
-	m := map[int64]string{2: "DE"}
-	row := []string{"1.2.3.0/24", "", "2", "", "0", "0", "99", "Org"}
-	if cc := countryFromGeonameRow(row, 1, 2, m); cc != "DE" {
-		t.Fatalf("cc=%q", cc)
 	}
 }
 

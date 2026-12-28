@@ -6,19 +6,6 @@ import (
 	"github.com/HopStat/HopStat/internal/domain"
 )
 
-func TestNewRouteFallback(t *testing.T) {
-	fb := NewRouteFallback(9121, 6453)
-	if fb == nil || fb.LocalAS != 9121 || fb.DefaultRouteAS != 6453 {
-		t.Fatalf("unexpected fallback: %+v", fb)
-	}
-	if NewRouteFallback(0, 6453) != nil {
-		t.Fatal("expected nil without local AS")
-	}
-	if NewRouteFallback(9121, 0) != nil {
-		t.Fatal("expected nil without default route AS")
-	}
-}
-
 func TestSynthesizeDefaultRouteResult(t *testing.T) {
 	fb := RouteFallback{LocalAS: 9121, DefaultRouteAS: 6453}
 	br := SynthesizeDefaultRouteResult("8.8.8.8", []*domain.BGPRouteEntry{{

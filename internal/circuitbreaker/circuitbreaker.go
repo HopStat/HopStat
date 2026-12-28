@@ -56,32 +56,36 @@ func (cb *CircuitBreaker) Call(fn func() error) error {
 	seq := cb.halfOpenSeq
 	cb.mu.Unlock()
 
-	err := fn()
+	// A panicking fn counts as a failure, so a half-open probe cannot stay in flight forever.
+	err := errPanic
+	defer func() { cb.record(seq, err) }()
+	err = fn()
+	return err
+}
 
+var errPanic = errors.New("circuit breaker call panicked")
+
+func (cb *CircuitBreaker) record(seq uint64, err error) {
 	cb.mu.Lock()
-	// Only update state if we're still in the same half-open sequence
-	if cb.state == cbHalfOpen && cb.halfOpenSeq != seq {
-		// Another goroutine transitioned to a new half-open; treat as closed reset
-		cb.mu.Unlock()
-		return err
+	defer cb.mu.Unlock()
+	// Ignore results of calls admitted before the breaker last changed state.
+	if cb.halfOpenSeq != seq {
+		return
 	}
 	if err != nil {
 		cb.failures++
 		cb.lastFailure = time.Now()
-		if cb.failures >= cb.threshold {
+		if cb.state == cbHalfOpen || cb.failures >= cb.threshold {
 			cb.state = cbOpen
+			cb.halfOpenSeq++
 		}
 		cb.halfOpenInFlight = false
-		cb.mu.Unlock()
-		return err
+		return
 	}
 
 	cb.failures = 0
 	cb.state = cbClosed
 	cb.halfOpenInFlight = false
-	cb.mu.Unlock()
-
-	return nil
 }
 
 func (cb *CircuitBreaker) State() string {

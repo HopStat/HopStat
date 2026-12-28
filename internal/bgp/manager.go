@@ -43,6 +43,8 @@ type neighborEntry struct {
 	neighbor       *domain.BGPNeighbor
 	neighborIP     string
 	ipv6NeighborIP string // non-empty when an IPv6 session is configured
+	// peerStates holds each address's own session state on a dual-stack neighbour.
+	peerStates map[string]domain.BGPSessionState
 }
 
 func NewSessionManager(cfg config.BGPConfig) *SessionManager {
@@ -219,7 +221,7 @@ func (m *SessionManager) ensureBGPGlobalStarted(ctx context.Context, localAS uin
 
 	listenAddrs := m.cfg.ListenAddresses
 	if len(listenAddrs) == 0 {
-		listenAddrs = []string{"127.0.0.1"}
+		listenAddrs = defaultListenAddresses(listenPort)
 	}
 
 	if err := m.bgpServer.StartBgp(ctx, &api.StartBgpRequest{
@@ -233,9 +235,40 @@ func (m *SessionManager) ensureBGPGlobalStarted(ctx context.Context, localAS uin
 		return fmt.Errorf("start bgp server: %w", err)
 	}
 
+	// HopStat only observes routes. GoBGP exports everything by default, which would
+	// re-advertise one peer's routes to the others.
+	setPolicy := m.bgpServer.SetPolicyAssignment
+	if setPolicyAssignmentHook != nil {
+		setPolicy = setPolicyAssignmentHook
+	}
+	if err := setPolicy(ctx, &api.SetPolicyAssignmentRequest{
+		Assignment: &api.PolicyAssignment{
+			Name:          "global",
+			Direction:     api.PolicyDirection_EXPORT,
+			DefaultAction: api.RouteAction_REJECT,
+		},
+	}); err != nil {
+		return fmt.Errorf("disable bgp route export: %w", err)
+	}
+
 	m.globalAS = localAS
 	slog.Info("bgp global session started", "local_as", localAS, "router_id", routerID, "listen_port", listenPort)
 	return nil
+}
+
+// listenTCP is the seam used to probe whether IPv6 can be bound.
+var listenTCP = net.Listen
+
+// defaultListenAddresses binds every interface so passive neighbors can dial in.
+// IPv6 is added only when the host can bind it, since GoBGP fails to start otherwise.
+func defaultListenAddresses(port int32) []string {
+	addrs := []string{"0.0.0.0"}
+	ln, err := listenTCP("tcp6", net.JoinHostPort("::", strconv.Itoa(int(port))))
+	if err != nil {
+		return addrs
+	}
+	_ = ln.Close()
+	return append(addrs, "::")
 }
 
 func (m *SessionManager) Stop() {
@@ -256,33 +289,16 @@ func (m *SessionManager) AddNeighbor(n *domain.BGPNeighbor) error {
 		return fmt.Errorf("bgp.local_as is not configured — set bgp.local_as in config.yaml and restart HopStat")
 	}
 
-	neighborIP := strings.TrimSpace(n.NeighborIP)
-	ipv6NeighborIP := strings.TrimSpace(n.IPv6NeighborIP)
+	neighborIP := canonicalIP(n.NeighborIP)
+	ipv6NeighborIP := canonicalIP(n.IPv6NeighborIP)
+	peeringIP := canonicalIP(n.PeeringIP)
+	ipv6PeeringIP := canonicalIP(n.IPv6PeeringIP)
 
-	if neighborIP != "" {
-		peer := m.buildPeerConfig(n, n.PeeringIP, neighborIP)
-		if err := m.bgpServer.AddPeer(context.Background(), &api.AddPeerRequest{Peer: peer}); err != nil {
-			m.recordEvent(n.ID, "error", fmt.Sprintf("add ipv4 peer failed: %v", err), neighborIP)
-			return fmt.Errorf("add bgp peer %s: %w", neighborIP, err)
-		}
-		m.recordEvent(n.ID, "info", fmt.Sprintf("ipv4 peer added; %s", formatNeighborConfig(n, m.globalAS, n.PeeringIP, neighborIP)), neighborIP)
-	}
-
-	ipv6IP := ""
-	if ipv6NeighborIP != "" {
-		peer6 := m.buildPeerConfig(n, n.IPv6PeeringIP, n.IPv6NeighborIP)
-		if err := m.bgpServer.AddPeer(context.Background(), &api.AddPeerRequest{Peer: peer6}); err != nil {
-			m.recordEvent(n.ID, "warn", fmt.Sprintf("add ipv6 peer failed: %v", err), n.IPv6NeighborIP)
-			slog.Warn("bgp ipv6 peer add failed", "id", n.ID, "neighbor_ip", n.IPv6NeighborIP, "err", err)
-		} else {
-			ipv6IP = n.IPv6NeighborIP
-			m.recordEvent(n.ID, "info", fmt.Sprintf("ipv6 peer added; %s", formatNeighborConfig(n, m.globalAS, n.IPv6PeeringIP, n.IPv6NeighborIP)), n.IPv6NeighborIP)
-			slog.Info("bgp ipv6 neighbor added", "id", n.ID, "neighbor_ip", n.IPv6NeighborIP)
-		}
-	}
-
+	// Registered before the peers exist, so a state event that fires as soon as GoBGP
+	// starts the session is not dropped as coming from an unknown address.
+	entry := &neighborEntry{neighbor: n, neighborIP: neighborIP, ipv6NeighborIP: ipv6NeighborIP}
 	m.mu.Lock()
-	m.neighbors[n.ID] = &neighborEntry{neighbor: n, neighborIP: neighborIP, ipv6NeighborIP: ipv6IP}
+	m.neighbors[n.ID] = entry
 	if m.nodeNeighbors[n.NodeID] == nil {
 		m.nodeNeighbors[n.NodeID] = make(map[int64]struct{})
 	}
@@ -293,6 +309,35 @@ func (m *SessionManager) AddNeighbor(n *domain.BGPNeighbor) error {
 	}
 	m.stateSince[n.ID] = time.Now()
 	m.mu.Unlock()
+
+	if neighborIP != "" {
+		peer := m.buildPeerConfig(n, peeringIP, neighborIP)
+		if err := m.bgpServer.AddPeer(context.Background(), &api.AddPeerRequest{Peer: peer}); err != nil {
+			m.forgetNeighbor(n.ID)
+			m.recordEvent(n.ID, "error", fmt.Sprintf("add ipv4 peer failed: %v", err), neighborIP)
+			return fmt.Errorf("add bgp peer %s: %w", neighborIP, err)
+		}
+		m.recordEvent(n.ID, "info", fmt.Sprintf("ipv4 peer added; %s", formatNeighborConfig(n, m.globalAS, peeringIP, neighborIP)), neighborIP)
+	}
+
+	if ipv6NeighborIP != "" {
+		peer6 := m.buildPeerConfig(n, ipv6PeeringIP, ipv6NeighborIP)
+		if err := m.bgpServer.AddPeer(context.Background(), &api.AddPeerRequest{Peer: peer6}); err != nil {
+			if neighborIP == "" {
+				m.forgetNeighbor(n.ID)
+				m.recordEvent(n.ID, "error", fmt.Sprintf("add ipv6 peer failed: %v", err), ipv6NeighborIP)
+				return fmt.Errorf("add bgp peer %s: %w", ipv6NeighborIP, err)
+			}
+			m.mu.Lock()
+			m.neighbors[n.ID] = &neighborEntry{neighbor: entry.neighbor, neighborIP: neighborIP}
+			m.mu.Unlock()
+			m.recordEvent(n.ID, "warn", fmt.Sprintf("add ipv6 peer failed: %v", err), ipv6NeighborIP)
+			slog.Warn("bgp ipv6 peer add failed", "id", n.ID, "neighbor_ip", ipv6NeighborIP, "err", err)
+		} else {
+			m.recordEvent(n.ID, "info", fmt.Sprintf("ipv6 peer added; %s", formatNeighborConfig(n, m.globalAS, ipv6PeeringIP, ipv6NeighborIP)), ipv6NeighborIP)
+			slog.Info("bgp ipv6 neighbor added", "id", n.ID, "neighbor_ip", ipv6NeighborIP)
+		}
+	}
 
 	if neighborIP != "" {
 		slog.Info("bgp neighbor added", "id", n.ID, "neighbor_ip", neighborIP, "remote_as", n.RemoteAS)
@@ -336,21 +381,26 @@ func (m *SessionManager) RemoveNeighbor(id int64) error {
 		}
 	}
 
+	m.forgetNeighbor(id)
+	m.events.remove(id)
+	m.invalidatePrefixCount(id)
+
+	slog.Info("bgp neighbor removed", "id", id)
+	return nil
+}
+
+func (m *SessionManager) forgetNeighbor(id int64) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.neighbors, id)
 	delete(m.states, id)
+	delete(m.stateSince, id)
 	for nodeID, ids := range m.nodeNeighbors {
 		delete(ids, id)
 		if len(ids) == 0 {
 			delete(m.nodeNeighbors, nodeID)
 		}
 	}
-	m.mu.Unlock()
-	m.events.remove(id)
-	m.invalidatePrefixCount(id)
-
-	slog.Info("bgp neighbor removed", "id", id)
-	return nil
 }
 
 // sessionParamsEqual reports whether two revisions of a neighbour describe the same BGP
@@ -361,10 +411,10 @@ func sessionParamsEqual(a, b *domain.BGPNeighbor) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	return strings.TrimSpace(a.NeighborIP) == strings.TrimSpace(b.NeighborIP) &&
-		strings.TrimSpace(a.PeeringIP) == strings.TrimSpace(b.PeeringIP) &&
-		strings.TrimSpace(a.IPv6NeighborIP) == strings.TrimSpace(b.IPv6NeighborIP) &&
-		strings.TrimSpace(a.IPv6PeeringIP) == strings.TrimSpace(b.IPv6PeeringIP) &&
+	return canonicalIP(a.NeighborIP) == canonicalIP(b.NeighborIP) &&
+		canonicalIP(a.PeeringIP) == canonicalIP(b.PeeringIP) &&
+		canonicalIP(a.IPv6NeighborIP) == canonicalIP(b.IPv6NeighborIP) &&
+		canonicalIP(a.IPv6PeeringIP) == canonicalIP(b.IPv6PeeringIP) &&
 		a.RemoteAS == b.RemoteAS &&
 		a.Multihop == b.Multihop &&
 		a.PassiveMode == b.PassiveMode
@@ -392,7 +442,7 @@ func (m *SessionManager) UpdateNeighbor(n *domain.BGPNeighbor) error {
 	// Otherwise the peer really is a different one: remove it before re-adding, so AddPeer
 	// does not fail with "already exists" when only the AS or the bind address moved.
 	if err := m.RemoveNeighbor(n.ID); err != nil {
-		slog.Warn("bgp update: failed to remove old neighbor", "id", n.ID, "err", err)
+		return fmt.Errorf("bgp update: %w", err)
 	}
 	return m.AddNeighbor(n)
 }
@@ -403,7 +453,13 @@ func (m *SessionManager) adoptNeighborRecord(n *domain.BGPNeighbor, entry *neigh
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	entry.neighbor = n
+	// Replace rather than mutate: readers may hold the old entry outside the lock.
+	m.neighbors[n.ID] = &neighborEntry{
+		neighbor:       n,
+		neighborIP:     entry.neighborIP,
+		ipv6NeighborIP: entry.ipv6NeighborIP,
+		peerStates:     entry.peerStates,
+	}
 	for nodeID, ids := range m.nodeNeighbors {
 		if nodeID == n.NodeID {
 			continue
@@ -477,24 +533,41 @@ func (m *SessionManager) GetPrefixesReceived(ctx context.Context, neighborID int
 	if total, ok := m.cachedPrefixCount(neighborID); ok {
 		return total
 	}
-	total := m.prefixesReceivedForEntry(ctx, entry)
-	m.storePrefixCount(neighborID, total)
+	total, complete := m.countEntryPrefixes(ctx, entry)
+	if complete {
+		m.storePrefixCount(neighborID, total)
+	}
 	return total
 }
 
 func (m *SessionManager) prefixesReceivedForEntry(ctx context.Context, entry *neighborEntry) int {
-	total := 0
-	for _, addr := range m.peerAddresses(entry) {
-		for _, afi := range []api.Family_Afi{api.Family_AFI_IP, api.Family_AFI_IP6} {
-			n, err := m.countAdjPrefixes(ctx, addr, afi)
-			if err != nil {
-				slog.Debug("bgp adj-in prefix count failed", "peer", addr, "afi", afi, "error", err)
-				continue
-			}
-			total += n
-		}
-	}
+	total, _ := m.countEntryPrefixes(ctx, entry)
 	return total
+}
+
+// countEntryPrefixes sums the prefixes each session of a neighbour received. complete is
+// false when a live session could not be counted, so a partial total is not cached.
+func (m *SessionManager) countEntryPrefixes(ctx context.Context, entry *neighborEntry) (total int, complete bool) {
+	complete = true
+	for _, addr := range m.peerAddresses(entry) {
+		afi := api.Family_AFI_IP
+		if strings.Contains(addr, ":") {
+			afi = api.Family_AFI_IP6
+		}
+		n, err := m.countAdjPrefixes(ctx, addr, afi)
+		if err != nil {
+			slog.Debug("bgp adj-in prefix count failed", "peer", addr, "afi", afi, "error", err)
+			m.mu.RLock()
+			down := entry.peerStates != nil && entry.peerStates[addr] != domain.BGPSessionEstablished
+			m.mu.RUnlock()
+			if !down {
+				complete = false
+			}
+			continue
+		}
+		total += n
+	}
+	return total, complete
 }
 
 func (m *SessionManager) countAdjPrefixes(ctx context.Context, peerAddr string, afi api.Family_Afi) (int, error) {
@@ -514,6 +587,7 @@ func (m *SessionManager) countAdjPrefixes(ctx context.Context, peerAddr string, 
 }
 
 func (m *SessionManager) NodeIDForNeighborIP(neighborIP string) (int64, bool) {
+	neighborIP = canonicalIP(neighborIP)
 	if neighborIP == "" {
 		return 0, false
 	}
@@ -564,10 +638,6 @@ func (m *SessionManager) neighborIPsForNode(nodeID int64) map[string]struct{} {
 }
 
 func (m *SessionManager) LookupRoute(ctx context.Context, nodeID int64, prefix string) ([]*domain.BGPRouteEntry, error) {
-	if m.bgpServer == nil {
-		return nil, fmt.Errorf("bgp server not started")
-	}
-
 	normalized, err := target.NormalizeBGPLookup(ctx, prefix)
 	if lookupNormalizeHook != nil {
 		normalized, err = lookupNormalizeHook(ctx, prefix)
@@ -575,49 +645,23 @@ func (m *SessionManager) LookupRoute(ctx context.Context, nodeID int64, prefix s
 	if err != nil {
 		return nil, err
 	}
-	prefix = normalized
+	return m.lookupNormalizedRoute(ctx, nodeID, normalized)
+}
 
-	var ip net.IP
-	if strings.Contains(prefix, "/") {
-		ip, _, _ = net.ParseCIDR(prefix)
-	} else {
-		ip = net.ParseIP(prefix)
+// lookupNormalizedRoute reads the RIB for an already validated target. The default-route
+// lookup uses it directly, since 0.0.0.0/0 is not a target users may query.
+func (m *SessionManager) lookupNormalizedRoute(ctx context.Context, nodeID int64, prefix string) ([]*domain.BGPRouteEntry, error) {
+	if m.bgpServer == nil {
+		return nil, fmt.Errorf("bgp server not started")
 	}
-	if ip == nil {
-		return nil, fmt.Errorf("invalid prefix: %s", prefix)
-	}
-
-	family := &api.Family{Afi: api.Family_AFI_IP, Safi: api.Family_SAFI_UNICAST}
-	if ip.To4() == nil {
-		family = &api.Family{Afi: api.Family_AFI_IP6, Safi: api.Family_SAFI_UNICAST}
+	family, err := familyForPrefix(prefix)
+	if err != nil {
+		return nil, err
 	}
 
 	var results []*domain.BGPRouteEntry
-	var nodeIPs map[string]struct{}
-	if nodeID > 0 {
-		nodeIPs = m.neighborIPsForNode(nodeID)
-	}
-
-	list := m.bgpServer.ListPath
-	if lookupListPathHook != nil {
-		list = lookupListPathHook
-	}
-	err = list(ctx, &api.ListPathRequest{
-		TableType: api.TableType_GLOBAL,
-		Family:    family,
-		Prefixes: []*api.TableLookupPrefix{
-			{Prefix: prefix},
-		},
-	}, func(dst *api.Destination) {
-		for _, path := range dst.Paths {
-			if nodeID > 0 {
-				if _, ok := nodeIPs[path.NeighborIp]; !ok {
-					continue
-				}
-			}
-			entry := m.pathToRouteEntry(path, dst.Prefix)
-			results = append(results, entry)
-		}
+	err = m.listNodePaths(ctx, nodeID, prefix, family, func(path *api.Path, dstPrefix string) {
+		results = append(results, m.pathToRouteEntry(path, dstPrefix))
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bgp route lookup: %w", err)
@@ -722,6 +766,9 @@ var lookupListPathHook func(context.Context, *api.ListPathRequest, func(*api.Des
 // listPeerHook, when set, replaces bgpServer.ListPeer in fetchPeerByAddress (tests only).
 var listPeerHook func(context.Context, *api.ListPeerRequest, func(*api.Peer)) error
 
+// setPolicyAssignmentHook, when set, replaces bgpServer.SetPolicyAssignment (tests only).
+var setPolicyAssignmentHook func(context.Context, *api.SetPolicyAssignmentRequest) error
+
 // enablePeerHook, when set, replaces bgpServer.EnablePeer in RestartNeighbor (tests only).
 var enablePeerHook func(context.Context, *api.EnablePeerRequest) error
 
@@ -763,7 +810,7 @@ func (m *SessionManager) handleWatchPeerEvent(ev *api.WatchEventResponse) {
 		return
 	}
 
-	neighborAddr := peer.State.NeighborAddress
+	neighborAddr := canonicalIP(peer.State.NeighborAddress)
 	state := apiStateToDomain(peer.State.SessionState)
 
 	id, ok := m.neighborIDForAddress(neighborAddr)
@@ -772,6 +819,12 @@ func (m *SessionManager) handleWatchPeerEvent(ev *api.WatchEventResponse) {
 	}
 	m.mu.RLock()
 	prev := m.states[id]
+	if entry := m.neighbors[id]; entry != nil && entry.dualStack() {
+		prev = entry.peerStates[neighborAddr]
+		if prev == "" {
+			prev = domain.BGPSessionIdle
+		}
+	}
 	m.mu.RUnlock()
 	m.handlePeerStateChange(id, neighborAddr, prev, state, peerEv)
 }

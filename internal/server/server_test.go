@@ -75,6 +75,7 @@ func newRichDistFS() *richDistFS {
 			"assets/app.css":     []byte(`body{}`),
 			"assets/app.js":      []byte(`console.log(1)`),
 			"assets/font.woff2":  []byte("woff"),
+			"assets/font.woff":   []byte("woff"),
 			"assets/font.ttf":    []byte("ttf"),
 			"assets/icon.svg":    []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`),
 			"assets/icon.png":    {0x89, 0x50, 0x4E, 0x47},
@@ -434,6 +435,7 @@ func TestServerStaticAndSPARoutes(t *testing.T) {
 		{http.MethodGet, "/assets/app.css", http.StatusOK},
 		{http.MethodGet, "/assets/app.js", http.StatusOK},
 		{http.MethodGet, "/assets/font.woff2", http.StatusOK},
+		{http.MethodGet, "/assets/font.woff", http.StatusOK},
 		{http.MethodGet, "/assets/font.ttf", http.StatusOK},
 		{http.MethodGet, "/assets/icon.svg", http.StatusOK},
 		{http.MethodGet, "/assets/icon.png", http.StatusOK},
@@ -525,9 +527,10 @@ func TestServerRunTLSAndListenError(t *testing.T) {
 	cfgBad.Server.TLSKey = filepath.Join(t.TempDir(), "missing.key")
 	srvBad := New(cfgBad, db, nil, newTestServerFS(), nil, "dev")
 	ctxBad, cancelBad := context.WithCancel(context.Background())
-	go func() { _ = srvBad.Run(ctxBad) }()
-	time.Sleep(100 * time.Millisecond)
-	cancelBad()
+	defer cancelBad()
+	if err := srvBad.Run(ctxBad); err == nil {
+		t.Fatal("expected an error for a missing TLS certificate")
+	}
 }
 
 func waitForTLSHealth(t *testing.T, port int) {

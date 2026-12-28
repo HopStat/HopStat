@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -14,6 +15,12 @@ import (
 var randReader = rand.Read
 
 func Load(configPath string) (*Config, error) {
+	return LoadWithMode(configPath, "")
+}
+
+// LoadWithMode loads the config and, when mode is not empty, overrides server.mode
+// before validating, so the checks apply to the mode that will actually run.
+func LoadWithMode(configPath, mode string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(configPath)
 	v.SetConfigType("yaml")
@@ -21,6 +28,7 @@ func Load(configPath string) (*Config, error) {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	v.AutomaticEnv()
 	setDefaults(v)
+	bindEnvKeys(v, reflect.TypeFor[Config](), "")
 
 	if err := v.ReadInConfig(); err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
@@ -29,6 +37,10 @@ func Load(configPath string) (*Config, error) {
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+
+	if mode != "" {
+		cfg.Server.Mode = mode
 	}
 
 	normalizeFloodControl(&cfg)
@@ -144,7 +156,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.mode", "server")
 	v.SetDefault("agent.port", 9090)
 	v.SetDefault("database.path", "./lg.db")
-	v.SetDefault("security.rate_limit_per_min", 10)
+	// Zero leaves the legacy limit unset, so flood_control falls back to its own default.
+	v.SetDefault("security.rate_limit_per_min", 0)
 	v.SetDefault("security.brute_force_max", 5)
 	v.SetDefault("security.brute_force_ban_min", 15)
 	v.SetDefault("flood_control.enabled", true)
@@ -156,6 +169,20 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("geoip.db_dir", "/var/lib/hopstat/geoip")
 	v.SetDefault("bgp.listen_port", 11790)
 	v.SetDefault("bgp.add_path_receive", true)
+}
+
+// bindEnvKeys registers every config key with viper. AutomaticEnv alone only applies to
+// keys that already appear in the file or have a default.
+func bindEnvKeys(v *viper.Viper, t reflect.Type, prefix string) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		key := prefix + f.Tag.Get("mapstructure")
+		if f.Type.Kind() == reflect.Struct {
+			bindEnvKeys(v, f.Type, key+".")
+			continue
+		}
+		_ = v.BindEnv(key)
+	}
 }
 
 // Thresholds for the entropy checks below. The sequential run is long enough that a

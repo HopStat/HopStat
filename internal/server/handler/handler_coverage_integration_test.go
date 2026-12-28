@@ -427,8 +427,8 @@ func TestTestNode_Errors(t *testing.T) {
 		} `json:"data"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if body.Data.Status != "error" {
-		t.Fatalf("status = %q, want error", body.Data.Status)
+	if body.Data.Status != "ok" {
+		t.Fatalf("status = %q, want ok", body.Data.Status)
 	}
 
 	lgNoURL, _ := nodeRepo.Create(context.Background(), &domain.Node{
@@ -625,7 +625,7 @@ func TestSubmitQuery_OptionBounds(t *testing.T) {
 	})
 	refreshTestSiteCache(t, db)
 
-	body := fmt.Sprintf(`{"node_id":%d,"command":"ping","target":"8.8.8.8","protocol":"icmp","options":{"ping_count":99,"max_hops":99}}`, created.ID)
+	body := fmt.Sprintf(`{"node_id":%d,"command":"ping","target":"8.8.8.8","protocol":"ipv4","options":{"ping_count":99,"max_hops":99}}`, created.ID)
 	c, w := setupContext(db, http.MethodPost, "/query", body)
 	SubmitQuery(db, cfg, nil, nil)(c)
 
@@ -670,20 +670,6 @@ func TestSubmitQuery_TracerouteWithGeo(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatal("query did not finish")
-}
-
-func TestWaitForASPathEnrichment(t *testing.T) {
-	queryID := "aspath-wait"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		Status: domain.StatusRunning,
-		ASPath: []uint32{64512, 15169},
-		ASPathEnriched: []domain.ASInfo{
-			{ASN: 64512, OrgName: "A"},
-			{ASN: 15169, OrgName: "B"},
-		},
-	})
-	waitForASPathEnrichment(queryID, 200*time.Millisecond)
 }
 
 func TestDBSettingsProvider(t *testing.T) {

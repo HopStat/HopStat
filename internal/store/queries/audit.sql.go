@@ -18,6 +18,7 @@ package queries
 import (
 	"context"
 	"database/sql"
+	"math"
 )
 
 type AuditLog struct {
@@ -90,7 +91,7 @@ func (q *Queries) ListAuditLogs(ctx context.Context, filter *AuditFilter) ([]Aud
 	// Fetch page
 	query := `SELECT a.id, a.created_at, a.source_ip, a.user_id, a.node_id, a.command, a.params, a.duration_ms, a.success, a.error_msg, COALESCE(n.name, '')
 		FROM audit_log a
-		LEFT JOIN nodes n ON a.node_id = n.id` + where + " ORDER BY a.created_at DESC"
+		LEFT JOIN nodes n ON a.node_id = n.id` + where + " ORDER BY a.created_at DESC, a.id DESC"
 	var args []interface{}
 	args = append(args, filterArgs...)
 
@@ -99,7 +100,11 @@ func (q *Queries) ListAuditLogs(ctx context.Context, filter *AuditFilter) ([]Aud
 		args = append(args, filter.Limit)
 		if filter.Page > 0 {
 			query += " OFFSET ?"
-			args = append(args, filter.Page*filter.Limit)
+			offset := math.MaxInt
+			if filter.Page <= math.MaxInt/filter.Limit {
+				offset = filter.Page * filter.Limit
+			}
+			args = append(args, offset)
 		}
 	}
 
@@ -117,6 +122,9 @@ func (q *Queries) ListAuditLogs(ctx context.Context, filter *AuditFilter) ([]Aud
 			return nil, 0, err
 		}
 		logs = append(logs, l)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
 	}
 	return logs, total, nil
 }

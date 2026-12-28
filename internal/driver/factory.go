@@ -10,6 +10,9 @@ import (
 )
 
 func NewDriver(node *domain.Node, cfg *config.Config) (NodeDriver, error) {
+	if node == nil {
+		return nil, fmt.Errorf("nil node")
+	}
 	switch node.Type {
 	case domain.NodeTypeStandalone:
 		// Run commands in-process. Do not loop back through the local agent HTTP

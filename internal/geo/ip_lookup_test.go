@@ -48,7 +48,10 @@ func TestLookupIPInvalid(t *testing.T) {
 }
 
 func TestInferChosenSourceFallback(t *testing.T) {
-	if got := inferChosenSource(true, true, false); got != SourceBlocks {
+	if got := inferChosenSource(true, true, false); got != SourceMMDB {
+		t.Fatalf("got %q, want mmdb", got)
+	}
+	if got := inferChosenSource(true, false, false); got != SourceBlocks {
 		t.Fatalf("got %q, want blocks", got)
 	}
 	if got := inferChosenSource(false, true, false); got != SourceMMDB {

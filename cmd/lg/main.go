@@ -82,15 +82,18 @@ func main() {
 		configGenerated = true
 	}
 
-	cfg, err := config.Load(*configPath)
+	// An explicit --mode flag overrides config and is validated with it.
+	mode := ""
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "mode" {
+			mode = *modeFlag
+		}
+	})
+
+	cfg, err := config.LoadWithMode(*configPath, mode)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
 		os.Exit(1)
-	}
-
-	// --mode flag overrides config
-	if *modeFlag != "" {
-		cfg.Server.Mode = *modeFlag
 	}
 
 	slog.Info("starting hopstat", "version", version, "mode", cfg.Server.Mode, "port", cfg.Server.Port)
@@ -120,6 +123,12 @@ func main() {
 			os.Exit(1)
 		}
 
+		q := queries.New(db)
+		// Seed before loading the cache, so the seeded values are live on this run.
+		if err := server.SeedSettingsFromConfig(q, cfg); err != nil {
+			slog.Warn("failed to seed settings from config", "error", err)
+		}
+
 		if err := sitecache.Load(db, cfg.Security.CredentialKey, cfg.BGP.LocalAS); err != nil {
 			slog.Warn("failed to load site cache", "error", err)
 		}
@@ -135,7 +144,12 @@ func main() {
 				} else {
 					slog.Info("admin password set from LG_ADMIN_PASSWORD env")
 				}
-				printFirstRunCredentials(store.DefaultAdminEmail, pw, cfg.Server.Port)
+				email, err := store.AdminEmail(db)
+				if err != nil {
+					slog.Error("failed to read admin email", "error", err)
+				} else {
+					printFirstRunCredentials(email, pw, cfg.Server.Port)
+				}
 			}
 		} else {
 			// First-run: generate a random admin password and show it once
@@ -156,11 +170,6 @@ func main() {
 			slog.Info("geoip enabled", "asn_db", asnPath, "city_db", cityPath)
 		} else {
 			slog.Warn("geoip disabled — add the MaxMind account in Admin settings")
-		}
-
-		q := queries.New(db)
-		if err := server.SeedSettingsFromConfig(q, cfg); err != nil {
-			slog.Warn("failed to seed settings from config", "error", err)
 		}
 
 		// Without this the audit log grows for the life of the deployment.
@@ -284,7 +293,7 @@ func runBootstrap(cfgPath string) error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
-	email := store.DefaultAdminEmail
+	var email string
 	password := os.Getenv("LG_ADMIN_PASSWORD")
 	var passwordSet bool
 
@@ -292,6 +301,9 @@ func runBootstrap(cfgPath string) error {
 		applied, err := store.ApplyAdminPassword(db, password, adminPasswordForce(configGenerated))
 		if err != nil {
 			return fmt.Errorf("seed admin password: %w", err)
+		}
+		if email, err = store.AdminEmail(db); err != nil {
+			return fmt.Errorf("read admin email: %w", err)
 		}
 		if applied {
 			passwordSet = true
@@ -375,7 +387,11 @@ func runInstallService(cfgPath, mode string) error {
 	// Resolve the effective config path for the unit
 	effectiveCfg := cfgDest
 	if cfgPath != "config.yaml" {
-		effectiveCfg = cfgPath
+		abs, err := filepath.Abs(cfgPath)
+		if err != nil {
+			return fmt.Errorf("resolve config path: %w", err)
+		}
+		effectiveCfg = abs
 	}
 
 	// 3. Write systemd unit

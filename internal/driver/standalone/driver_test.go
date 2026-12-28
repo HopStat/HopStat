@@ -45,7 +45,7 @@ func TestDriverTestConnection(t *testing.T) {
 }
 
 func TestDriverPingDisabled(t *testing.T) {
-	node := &domain.Node{EnabledCmds: []domain.CommandType{}}
+	node := &domain.Node{EnabledCmds: []domain.CommandType{domain.CmdBGPRoute}}
 	drv, _ := NewDriver(node, nil)
 
 	_, err := drv.Ping(context.Background(), "8.8.8.8", 3)
@@ -75,7 +75,7 @@ func TestDriverPingDNSNotFound(t *testing.T) {
 }
 
 func TestDriverTracerouteDisabled(t *testing.T) {
-	node := &domain.Node{EnabledCmds: []domain.CommandType{}}
+	node := &domain.Node{EnabledCmds: []domain.CommandType{domain.CmdPing}}
 	drv, _ := NewDriver(node, nil)
 
 	_, err := drv.Traceroute(context.Background(), "8.8.8.8", 30)
@@ -85,7 +85,7 @@ func TestDriverTracerouteDisabled(t *testing.T) {
 }
 
 func TestDriverBGPRouteDisabled(t *testing.T) {
-	node := &domain.Node{EnabledCmds: []domain.CommandType{}}
+	node := &domain.Node{EnabledCmds: []domain.CommandType{domain.CmdPing}}
 	drv, _ := NewDriver(node, nil)
 
 	_, err := drv.BGPRoute(context.Background(), "1.1.1.0/24")

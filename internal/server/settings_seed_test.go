@@ -2,6 +2,8 @@ package server
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/HopStat/HopStat/internal/audit"
@@ -102,6 +104,7 @@ func TestSeedSettingsFromConfig_SkipsUnsetTimeouts(t *testing.T) {
 	db := settingsDB(t)
 	q := queries.New(db)
 	cfg := &config.Config{} // no timeouts, self-update off
+	cfg.Audit.RetentionDays = -1
 
 	if err := SeedSettingsFromConfig(q, cfg); err != nil {
 		t.Fatal(err)
@@ -115,7 +118,7 @@ func TestSeedSettingsFromConfig_SkipsUnsetTimeouts(t *testing.T) {
 		t.Fatal("seeded a timeout the config never set")
 	}
 	if _, ok := stored[audit.SettingRetentionDays]; ok {
-		t.Fatal("seeded a retention the config never set")
+		t.Fatal("seeded a negative retention")
 	}
 	if stored[updater.SettingSelfUpdateEnabled] != "false" {
 		t.Fatalf("self update = %q, want the config's false", stored[updater.SettingSelfUpdateEnabled])
@@ -162,5 +165,34 @@ func TestSelfUpdateSettingSource_UnreadableStore(t *testing.T) {
 	db := setupTestDB(t) // no settings table
 	if _, ok := selfUpdateSettingSource(db)(); ok {
 		t.Fatal("an unreadable store must not answer")
+	}
+}
+
+func TestSeedSettingsFromConfig_AuditRetention(t *testing.T) {
+	t.Setenv("LG_AUDIT_RETENTION_DAYS", "")
+	base := "server:\n  mode: agent\nagent:\n  token: test-token\n"
+	for _, tc := range []struct{ extra, want string }{
+		{"", "90"},
+		{"audit:\n  retention_days: 0\n", "0"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(base+tc.extra), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := queries.New(settingsDB(t))
+		if err := SeedSettingsFromConfig(q, cfg); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := q.GetSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stored[audit.SettingRetentionDays]; got != tc.want {
+			t.Fatalf("audit retention = %q, want %q", got, tc.want)
+		}
 	}
 }

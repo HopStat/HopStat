@@ -152,8 +152,8 @@ func TestUpdateAccount_WrongPassword(t *testing.T) {
 
 	UpdateAccount(db)(c)
 
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
 	}
 }
 
@@ -394,9 +394,11 @@ func TestMyIPUsesLocalASNBlocksWhenMaxMindDisabled(t *testing.T) {
 	if strings.TrimSpace(org) == "" {
 		t.Fatalf("expected asn_org from local blocks, got %#v", data["asn_org"])
 	}
-	cc, _ := data["country_code"].(string)
-	if strings.TrimSpace(cc) == "" {
-		t.Fatalf("expected country_code from local blocks, got %#v", data["country_code"])
+	if cc, ok := data["country_code"]; ok {
+		t.Fatalf("visitor location must not come from the AS registry, got %#v", cc)
+	}
+	if data["asn_short"] != "GOOGLE" {
+		t.Fatalf("asn_short = %#v", data["asn_short"])
 	}
 }
 

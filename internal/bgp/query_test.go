@@ -257,16 +257,22 @@ func TestBuildRouteResultWithDefaultEntry(t *testing.T) {
 	}
 	mgr.nodeNeighbors[6] = map[int64]struct{}{1: {}}
 	mgr.mu.Unlock()
-	addGlobalRoute(t, ctx, mgr, "0.0.0.0", "10.0.0.1", nil)
+	serveRIB(t, "0.0.0.0/0", "0.0.0.0", 0, map[string][]uint32{"10.0.0.1": {}})
 
 	result, err := mgr.BuildRouteResult(ctx, 6, "1.2.3.4", nil)
 	if err != nil {
 		t.Fatalf("BuildRouteResult default: %v", err)
 	}
-	if len(result.Routes) == 0 {
-		t.Fatal("expected synthesized default route")
+	if len(result.Routes) != 1 {
+		t.Fatalf("routes = %+v", result.Routes)
 	}
-	_ = time.Second
+	r := result.Routes[0]
+	if !r.ViaDefaultRoute || !r.Best || r.NextHop != "10.0.0.1" {
+		t.Fatalf("route = %+v", r)
+	}
+	if len(r.ASPath) != 2 || r.ASPath[0] != 9121 || r.ASPath[1] != 6453 {
+		t.Fatalf("AS path = %v, want [9121 6453]", r.ASPath)
+	}
 }
 
 func TestBuildRouteResultDefaultRouteHostQuery(t *testing.T) {

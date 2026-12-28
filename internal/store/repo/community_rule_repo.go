@@ -64,6 +64,9 @@ func (r *communityRuleRepo) Create(ctx context.Context, rule *domain.CommunityRu
 	if err != nil {
 		return nil, err
 	}
+	if created == nil {
+		return nil, domain.ErrNotFound
+	}
 	return mapCommunityRule(created), nil
 }
 
@@ -79,6 +82,9 @@ func (r *communityRuleRepo) Update(ctx context.Context, rule *domain.CommunityRu
 	})
 	if err != nil {
 		return nil, err
+	}
+	if updated == nil {
+		return nil, domain.ErrNotFound
 	}
 	return mapCommunityRule(updated), nil
 }
@@ -99,6 +105,8 @@ func mapCommunityRule(r *queries.CommunityRule) *domain.CommunityRule {
 		MessageI18n: r.MessageI18n,
 		Scope:       r.Scope,
 		Active:      r.Active == 1,
+		CreatedAt:   parseTime(r.CreatedAt),
+		UpdatedAt:   parseTime(r.UpdatedAt),
 	}
 	if r.NodeID.Valid {
 		rule.NodeID = &r.NodeID.Int64

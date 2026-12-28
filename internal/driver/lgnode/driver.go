@@ -25,15 +25,35 @@ type Driver struct {
 	cfg            *config.Config
 	httpClient     *http.Client
 	streamClient   *http.Client
+	queryTimeout   time.Duration
+	traceTimeout   time.Duration
 	circuitBreaker *circuitbreaker.CircuitBreaker
 }
 
+const (
+	defaultQueryTimeout = 30 * time.Second
+	defaultTraceTimeout = 60 * time.Second
+	// timeoutGrace covers the round trip on top of the query timeout.
+	timeoutGrace = 5 * time.Second
+)
+
 func NewDriver(node *domain.Node, cfg *config.Config) (*Driver, error) {
+	queryTimeout, traceTimeout := defaultQueryTimeout, defaultTraceTimeout
+	if cfg != nil {
+		if cfg.Query.DefaultTimeoutSec > 0 {
+			queryTimeout = time.Duration(cfg.Query.DefaultTimeoutSec) * time.Second
+		}
+		if cfg.Query.TracerouteTimeoutSec > 0 {
+			traceTimeout = time.Duration(cfg.Query.TracerouteTimeoutSec) * time.Second
+		}
+	}
 	return &Driver{
 		node:         node,
 		cfg:          cfg,
-		httpClient:   &http.Client{Timeout: 30 * time.Second, Transport: agentTransport()},
-		streamClient: &http.Client{Transport: agentTransport()},
+		httpClient:   &http.Client{Timeout: 30 * time.Second, Transport: sharedAgentTransport},
+		streamClient: &http.Client{Transport: sharedAgentTransport},
+		queryTimeout: queryTimeout,
+		traceTimeout: traceTimeout,
 		// Every production call site builds a Driver per request
 		// (factory.go:19, engine.go:148 and :435, agent_api.go:100/:140/:196,
 		// agent_stream.go:44/:96), so this breaker is discarded before it can reach
@@ -58,9 +78,8 @@ func (d *Driver) Capabilities() []domain.CommandType {
 }
 
 func (d *Driver) TestConnection(ctx context.Context) error {
-	base := resolveLocalAgentURL(d.node.AgentURL)
 	return d.circuitBreaker.Call(func() error {
-		req, err := newHTTPRequest(ctx, "GET", agentURL(base, "/agent/v1/health"), nil)
+		req, err := newHTTPRequest(ctx, "GET", agentURL(d.node.AgentURL, "/agent/v1/health"), nil)
 		if err != nil {
 			return err
 		}
@@ -69,7 +88,7 @@ func (d *Driver) TestConnection(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer closeAgentBody(resp.Body)
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("health check failed: %d", resp.StatusCode)
 		}
@@ -131,6 +150,20 @@ func (d *Driver) BGPRoute(ctx context.Context, prefix string) (*domain.BGPResult
 	return &result, err
 }
 
+// withQueryTimeout bounds a non-streaming query request. The engine carries the
+// effective query timeout, which the admin panel may change, as the context deadline;
+// without one the configured timeout applies.
+func (d *Driver) withQueryTimeout(ctx context.Context, path string) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	timeout := d.queryTimeout
+	if strings.HasSuffix(path, "/traceroute") {
+		timeout = d.traceTimeout
+	}
+	return context.WithTimeout(ctx, timeout+timeoutGrace)
+}
+
 func (d *Driver) doAgentRequest(ctx context.Context, method, path string, body interface{}, result interface{}) error {
 	return d.circuitBreaker.Call(func() error {
 		jsonBody, err := jsonMarshal(body)
@@ -138,18 +171,21 @@ func (d *Driver) doAgentRequest(ctx context.Context, method, path string, body i
 			return err
 		}
 
-		req, err := newHTTPRequest(ctx, method, agentURL(resolveLocalAgentURL(d.node.AgentURL), path), bytes.NewReader(jsonBody))
+		ctx, cancel := d.withQueryTimeout(ctx, path)
+		defer cancel()
+		req, err := newHTTPRequest(ctx, method, agentURL(d.node.AgentURL, path), bytes.NewReader(jsonBody))
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+d.node.AgentToken)
 
-		resp, err := d.httpClient.Do(req)
+		// streamClient has no fixed timeout; the request context bounds this call.
+		resp, err := d.streamClient.Do(req)
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer closeAgentBody(resp.Body)
 
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("agent request failed: %d", resp.StatusCode)
@@ -166,7 +202,7 @@ func (d *Driver) doAgentStreamRequest(ctx context.Context, path string, body int
 			return err
 		}
 
-		req, err := newHTTPRequest(ctx, "POST", agentURL(resolveLocalAgentURL(d.node.AgentURL), path), bytes.NewReader(jsonBody))
+		req, err := newHTTPRequest(ctx, "POST", agentURL(d.node.AgentURL, path), bytes.NewReader(jsonBody))
 		if err != nil {
 			return err
 		}
@@ -178,7 +214,7 @@ func (d *Driver) doAgentStreamRequest(ctx context.Context, path string, body int
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer closeAgentBody(resp.Body)
 
 		if resp.StatusCode == http.StatusNotFound {
 			return d.doAgentRequest(ctx, "POST", strings.TrimSuffix(path, "/stream"), body, result)
@@ -227,4 +263,11 @@ func (d *Driver) doAgentStreamRequest(ctx context.Context, path string, body int
 
 func agentURL(base, path string) string {
 	return strings.TrimRight(base, "/") + path
+}
+
+// closeAgentBody drains what is left of a response so the shared transport can reuse
+// the connection.
+func closeAgentBody(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 64<<10))
+	_ = body.Close()
 }

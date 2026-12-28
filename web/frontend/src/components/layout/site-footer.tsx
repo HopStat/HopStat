@@ -49,7 +49,7 @@ export function SiteFooter() {
 
           {externalLinks.map(l => (
             <a
-              key={l.url}
+              key={l.label}
               href={l.url}
               target="_blank"
               rel="noopener noreferrer"

@@ -305,8 +305,8 @@ func TestExecCmdStreamStartError(t *testing.T) {
 	node := &domain.Node{EnabledCmds: []domain.CommandType{domain.CmdPing}}
 	drv, _ := NewDriver(node, nil)
 	out, err := drv.execCmdStream(context.Background(), func(string) {}, "/no/such/command")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil {
+		t.Fatal("expected the start error to be reported")
 	}
 	if out != "" {
 		t.Fatalf("expected empty output, got %q", out)

@@ -80,7 +80,7 @@ func SlugifyNodeName(name string) string {
 	dash := false
 	for _, r := range norm.NFD.String(name) {
 		switch {
-		case unicode.Is(unicode.Mn, r):
+		case r >= '\u0300' && r <= '\u036f':
 			continue
 		case r == 'ı' || r == 'İ':
 			r = 'i'

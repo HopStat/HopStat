@@ -18,6 +18,9 @@ export function SiteDocumentHead({ structuredData = false, pageTitle }: Props) {
     const description = settings.site_description?.trim() || ''
     const logoUrl = settings.logo_path?.trim() ? absoluteAssetUrl(settings.logo_path) : ''
 
+    // iOS ignores an SVG touch icon; the default PNG from index.html stays in that case.
+    if (logoUrl && /\.(png|webp|jpe?g)$/i.test(logoUrl.split('?')[0])) upsertLink('apple-touch-icon', logoUrl)
+
     // A query link arrives with its title and share tags written by the server from the
     // query's last result (internal/sharepreview). Site-wide values would only overwrite them.
     if (!pageTitle && parseQueryLocation(window.location.pathname, window.location.search)) return
@@ -39,10 +42,12 @@ export function SiteDocumentHead({ structuredData = false, pageTitle }: Props) {
     upsertMeta('name', 'twitter:title', siteName)
     upsertMeta('name', 'twitter:description', description)
 
+    upsertMeta('name', 'theme-color', settings.header_color)
+    upsertMeta('name', 'apple-mobile-web-app-title', siteName)
+
     if (logoUrl) {
       upsertMeta('property', 'og:image', logoUrl)
       upsertMeta('name', 'twitter:image', logoUrl)
-      upsertLink('apple-touch-icon', logoUrl)
     }
 
     if (structuredData) {
@@ -69,7 +74,7 @@ export function SiteDocumentHead({ structuredData = false, pageTitle }: Props) {
     } else {
       upsertJsonLd('hopstat-site-jsonld', null)
     }
-  }, [settings.site_name, settings.site_description, settings.logo_path, structuredData, pageTitle])
+  }, [settings.site_name, settings.site_description, settings.logo_path, settings.header_color, structuredData, pageTitle])
 
   return null
 }

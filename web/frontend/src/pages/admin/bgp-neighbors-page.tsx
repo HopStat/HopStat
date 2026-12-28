@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, Pencil, Trash2, RefreshCw, Square, RotateCw, ScrollText } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -128,12 +128,22 @@ export function BGPNeighborsPage() {
     return () => clearInterval(timer)
   }, [])
 
+  const [passiveTouched, setPassiveTouched] = useState(false)
+  const logsNeighborRef = useRef<number | null>(null)
+
   const loadLogs = useCallback((neighborId: number) => {
+    if (logsNeighborRef.current !== neighborId) return Promise.resolve()
     setLogsLoading(true)
     return api.get<BGPLogEntry[]>(`/admin/bgp-neighbors/${neighborId}/logs?limit=200`)
-      .then(setLogs)
-      .catch(() => setLogs([]))
-      .finally(() => setLogsLoading(false))
+      .then(entries => {
+        if (logsNeighborRef.current === neighborId) setLogs(entries)
+      })
+      .catch(() => {
+        if (logsNeighborRef.current === neighborId) setLogs([])
+      })
+      .finally(() => {
+        if (logsNeighborRef.current === neighborId) setLogsLoading(false)
+      })
   }, [])
 
   // Closes over the id rather than the neighbour object, so the 2s poll cannot keep
@@ -150,6 +160,7 @@ export function BGPNeighborsPage() {
 
   function openCreate() {
     setEditItem(null)
+    setPassiveTouched(false)
     setSaveError('')
     const defaultNode = nodes.find(n => n.is_default) ?? nodes[0]
     setForm({
@@ -185,6 +196,11 @@ export function BGPNeighborsPage() {
 
   function openLogs(n: BGPNeighbor) {
     setActionError('')
+    if (logsNeighborRef.current !== n.id) {
+      setLogs([])
+      setLogsLoading(true)
+    }
+    logsNeighborRef.current = n.id
     setLogsNeighbor(n)
     setLogsOpen(true)
   }
@@ -279,7 +295,7 @@ export function BGPNeighborsPage() {
         </div>
       </PageHeader>
 
-      {actionError && <QueryErrorAlert message={actionError} className="mb-4" />}
+      {actionError && !logsOpen && <QueryErrorAlert message={actionError} className="mb-4" />}
 
       {bgpConfig?.status === 'not_configured' && (
         <p className="text-sm text-warning-on-surface">{t('admin.bgp_local_as_missing')}</p>
@@ -390,7 +406,14 @@ export function BGPNeighborsPage() {
               </Select>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-2"><Label>{t('admin.bgp_remote_as')}</Label><Input type="number" value={form.remote_as} onChange={e => setForm({ ...form, remote_as: e.target.value })} placeholder="174" /></div>
+              <div className="space-y-2"><Label>{t('admin.bgp_remote_as')}</Label><Input type="number" value={form.remote_as} onChange={e => {
+                const remote_as = e.target.value
+                setForm({
+                  ...form,
+                  remote_as,
+                  passive_mode: editItem || passiveTouched ? form.passive_mode : defaultPassiveMode(remote_as, localAS),
+                })
+              }} placeholder="174" /></div>
               <div className="space-y-2">
                 <Label>{t('admin.default_route_as')}</Label>
                 <Input
@@ -443,7 +466,10 @@ export function BGPNeighborsPage() {
             <div className="flex items-center gap-2">
               <Switch
                 checked={form.passive_mode}
-                onCheckedChange={passive_mode => setForm({ ...form, passive_mode })}
+                onCheckedChange={passive_mode => {
+                  setPassiveTouched(true)
+                  setForm({ ...form, passive_mode })
+                }}
               />
               <Label>{t('admin.bgp_passive')}</Label>
             </div>
@@ -488,6 +514,7 @@ export function BGPNeighborsPage() {
               </div>
             )}
           </div>
+          {actionError && <QueryErrorAlert message={actionError} />}
           <DialogFooter className="gap-2 sm:justify-between">
             <div className="flex gap-2">
               {logsNeighbor && (

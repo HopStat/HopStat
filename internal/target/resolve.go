@@ -73,13 +73,13 @@ func normalizeBGPLookupTarget(target string) (string, error) {
 		return "", fmt.Errorf("invalid prefix: %s", target)
 	}
 	ones, bits := ipNet.Mask.Size()
+	if IsBlockedIP(ip) || IsBlockedIP(ipNet.IP) {
+		return "", fmt.Errorf("target %s is not allowed", target)
+	}
 	if ones == bits {
-		if IsBlockedIP(ip) {
-			return "", fmt.Errorf("target %s is not allowed", ip)
-		}
 		return ip.String(), nil
 	}
-	return target, nil
+	return ipNet.String(), nil
 }
 
 // ValidateQueryTarget resolves hostnames to IPs before query execution.

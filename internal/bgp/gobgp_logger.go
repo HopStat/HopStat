@@ -120,6 +120,7 @@ func peerDownHint(reason string) string {
 }
 
 func (m *SessionManager) neighborIDForAddress(addr string) (int64, bool) {
+	addr = canonicalIP(addr)
 	if addr == "" {
 		return 0, false
 	}

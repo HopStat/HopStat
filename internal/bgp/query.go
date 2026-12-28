@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,8 +26,13 @@ type neighborDefaultConfig struct {
 func (m *SessionManager) neighborsWithDefaultRouteAS(nodeID int64) []neighborDefaultConfig {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var out []neighborDefaultConfig
+	ids := make([]int64, 0, len(m.nodeNeighbors[nodeID]))
 	for neighborID := range m.nodeNeighbors[nodeID] {
+		ids = append(ids, neighborID)
+	}
+	slices.Sort(ids)
+	var out []neighborDefaultConfig
+	for _, neighborID := range ids {
 		entry, ok := m.neighbors[neighborID]
 		if !ok || entry.neighbor == nil || entry.neighbor.DefaultRouteAS == 0 {
 			continue
@@ -43,7 +49,7 @@ func (m *SessionManager) neighborsWithDefaultRouteAS(nodeID int64) []neighborDef
 func defaultEntryForNeighbor(defaults []*domain.BGPRouteEntry, neighborIP, ipv6NeighborIP string) *domain.BGPRouteEntry {
 	var best *domain.BGPRouteEntry
 	for _, d := range defaults {
-		if d.NeighborIP != neighborIP && d.NeighborIP != ipv6NeighborIP {
+		if d.NeighborIP == "" || (d.NeighborIP != neighborIP && d.NeighborIP != ipv6NeighborIP) {
 			continue
 		}
 		if best == nil || d.Best {
@@ -60,14 +66,23 @@ func (m *SessionManager) synthesizeDefaultRoutesForNode(ctx context.Context, nod
 		return &domain.BGPResult{Raw: raw}, nil
 	}
 
-	defaults, err := m.LookupRoute(ctx, nodeID, DefaultRoutePrefix(normalized))
+	defaults, err := m.lookupNormalizedRoute(ctx, nodeID, DefaultRoutePrefix(normalized))
 	if err != nil {
 		return nil, err
 	}
+	return m.defaultRouteResult(normalized, candidates, defaults, nodeNameForNeighbor), nil
+}
 
+// defaultRouteResult describes how a node reaches normalized through its default route.
+// Neighbours with a configured Default Route AS show that AS as the upstream; any other
+// neighbour's default route keeps the path it was learned with.
+func (m *SessionManager) defaultRouteResult(normalized string, candidates []neighborDefaultConfig, defaults []*domain.BGPRouteEntry, nodeNameForNeighbor func(string) string) *domain.BGPResult {
 	var routes []domain.BGPRoute
 	var rawLines []string
+	configured := make(map[string]bool, len(candidates)*2)
 	for _, nb := range candidates {
+		configured[nb.neighborIP] = true
+		configured[nb.ipv6NeighborIP] = true
 		fb := RouteFallback{LocalAS: m.globalAS, DefaultRouteAS: nb.defaultRouteAS}
 		entry := defaultEntryForNeighbor(defaults, nb.neighborIP, nb.ipv6NeighborIP)
 		var synthEntries []*domain.BGPRouteEntry
@@ -77,17 +92,26 @@ func (m *SessionManager) synthesizeDefaultRoutesForNode(ctx context.Context, nod
 		partial := SynthesizeDefaultRouteResult(normalized, synthEntries, fb)
 		for _, route := range partial.Routes {
 			if nodeNameForNeighbor != nil {
-				if entry != nil && entry.NeighborIP != "" {
-					route.NodeName = nodeNameForNeighbor(entry.NeighborIP)
-				} else if nb.neighborIP != "" {
-					route.NodeName = nodeNameForNeighbor(nb.neighborIP)
+				addr := nb.neighborIP
+				if addr == "" {
+					addr = nb.ipv6NeighborIP
 				}
+				if entry != nil {
+					addr = entry.NeighborIP
+				}
+				route.NodeName = nodeNameForNeighbor(addr)
 			}
 			routes = append(routes, route)
 		}
-		if partial.Raw != "" {
-			rawLines = append(rawLines, strings.TrimSpace(partial.Raw))
+		rawLines = append(rawLines, strings.TrimSpace(partial.Raw))
+	}
+	delete(configured, "")
+	for _, entry := range defaults {
+		if configured[entry.NeighborIP] {
+			continue
 		}
+		routes = append(routes, routeFromEntry(entry, normalized, nodeNameForNeighbor))
+		rawLines = append(rawLines, strings.TrimSpace(formatRouteEntries([]*domain.BGPRouteEntry{entry})))
 	}
 
 	SortRoutesBestFirst(routes)
@@ -100,7 +124,32 @@ func (m *SessionManager) synthesizeDefaultRoutesForNode(ctx context.Context, nod
 	return &domain.BGPResult{
 		Routes: routes,
 		Raw:    strings.Join(rawLines, "\n"),
-	}, nil
+	}
+}
+
+func routeFromEntry(entry *domain.BGPRouteEntry, normalized string, nodeNameForNeighbor func(string) string) domain.BGPRoute {
+	prefix := normalizeRoutePrefix(entry.Prefix)
+	viaDefault := false
+	if isDefaultRoutePrefix(entry.Prefix) && !isDefaultRoutePrefix(normalized) {
+		prefix = displayPrefix(normalized)
+		viaDefault = true
+	}
+	route := domain.BGPRoute{
+		Prefix:          prefix,
+		NextHop:         entry.NextHop,
+		ASPath:          parseASPath(entry.ASPath),
+		Origin:          entry.Origin,
+		LocalPref:       parseUint(entry.LocalPref),
+		MED:             parseUint(entry.MED),
+		Age:             entry.Age,
+		Best:            entry.Best,
+		Communities:     append([]string(nil), entry.Communities...),
+		ViaDefaultRoute: viaDefault,
+	}
+	if nodeNameForNeighbor != nil {
+		route.NodeName = nodeNameForNeighbor(entry.NeighborIP)
+	}
+	return route
 }
 
 // hasBestRoute reports whether any of these routes is already flagged as selected.
@@ -128,7 +177,12 @@ func (m *SessionManager) BuildRouteResult(ctx context.Context, nodeID int64, pre
 	if len(entries) == 0 {
 		return m.synthesizeDefaultRoutesForNode(ctx, nodeID, normalized, nodeNameForNeighbor)
 	}
-	sort.Slice(entries, func(i, j int) bool {
+	if isDefaultRoutePrefix(entries[0].Prefix) && !isDefaultRoutePrefix(normalized) {
+		if candidates := m.neighborsWithDefaultRouteAS(nodeID); len(candidates) > 0 {
+			return m.defaultRouteResult(normalized, candidates, entries, nodeNameForNeighbor), nil
+		}
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].Best != entries[j].Best {
 			return entries[i].Best
 		}
@@ -136,34 +190,13 @@ func (m *SessionManager) BuildRouteResult(ctx context.Context, nodeID int64, pre
 	})
 	br := &domain.BGPResult{Raw: formatRouteEntries(entries)}
 	for _, entry := range entries {
-		prefix := normalizeRoutePrefix(entry.Prefix)
-		viaDefault := false
-		if isBareIPQuery(normalized) && isDefaultRoutePrefix(entry.Prefix) {
-			prefix = displayPrefix(normalized)
-			viaDefault = true
-		}
-		route := domain.BGPRoute{
-			Prefix:          prefix,
-			NextHop:         entry.NextHop,
-			ASPath:          parseASPath(entry.ASPath),
-			Origin:          entry.Origin,
-			LocalPref:       parseUint(entry.LocalPref),
-			MED:             parseUint(entry.MED),
-			Age:             entry.Age,
-			Best:            entry.Best,
-			Communities:     append([]string(nil), entry.Communities...),
-			ViaDefaultRoute: viaDefault,
-		}
-		if nodeNameForNeighbor != nil {
-			route.NodeName = nodeNameForNeighbor(entry.NeighborIP)
-		}
-		br.Routes = append(br.Routes, route)
+		br.Routes = append(br.Routes, routeFromEntry(entry, normalized, nodeNameForNeighbor))
 	}
 	return br, nil
 }
 
 func SortRoutesBestFirst(routes []domain.BGPRoute) {
-	sort.Slice(routes, func(i, j int) bool {
+	sort.SliceStable(routes, func(i, j int) bool {
 		if routes[i].Best != routes[j].Best {
 			return routes[i].Best
 		}

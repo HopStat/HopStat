@@ -24,33 +24,12 @@ import (
 	"github.com/oschwald/geoip2-golang"
 )
 
-func TestLoadCountryByGeonameHeaderReadError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), cityLocationsName)
-	if err := os.WriteFile(path, []byte(""), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadCountryByGeoname(path); err == nil {
-		t.Fatal("expected header read error")
-	}
-}
-
-func TestLoadCountryByGeonameRowReadError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), cityLocationsName)
-	content := "geoname_id,locale_code,country_iso_code\n1,en,US\n\"unclosed\n"
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadCountryByGeoname(path); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestLoadASNIndexFromBlocksHeaderError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), asnBlocksIPv4Name)
 	if err := os.WriteFile(path, []byte(""), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadASNIndexFromBlocks(path, nil); err == nil {
+	if _, err := loadASNIndexFromBlocks(path); err == nil {
 		t.Fatal("expected header error")
 	}
 }
@@ -62,7 +41,7 @@ func TestLoadASNIndexFromBlocksDuplicateASN(t *testing.T) {
 1.2.3.0/24,,,,0,0,99,First
 2.0.0.0/8,,,,0,0,99,Second
 `), 0644)
-	idx, err := loadASNIndexFromBlocks(path, nil)
+	idx, err := loadASNIndexFromBlocks(path)
 	if err != nil || idx[99].OrgName != "First" {
 		t.Fatalf("idx=%+v err=%v", idx[99], err)
 	}
@@ -74,8 +53,8 @@ func TestLoadASNIndexFromBlocksRegisteredCountry(t *testing.T) {
 	_ = os.WriteFile(path, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
 1.2.3.0/24,,1,,0,0,99,Org
 `), 0644)
-	idx, err := loadASNIndexFromBlocks(path, map[int64]string{1: "US"})
-	if err != nil || idx[99].CountryCode != "US" {
+	idx, err := loadASNIndexFromBlocks(path)
+	if err != nil || idx[99].CountryCode != "" {
 		t.Fatalf("idx=%+v err=%v", idx[99], err)
 	}
 }
@@ -85,7 +64,7 @@ func TestLoadASNNetworkBlocksHeaderError(t *testing.T) {
 	if err := os.WriteFile(path, []byte(""), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadASNNetworkBlocks(path, nil); err == nil {
+	if _, err := loadASNNetworkBlocks(path); err == nil {
 		t.Fatal("expected header error")
 	}
 }
@@ -100,7 +79,7 @@ bad-cidr,,,,0,0,2,Org
 1.2.3.0/24,,,,0,0,notnum,Org
 10.0.0.0/8,,,,0,0,3,Good
 `), 0644)
-	blocks, err := loadASNNetworkBlocks(path, nil)
+	blocks, err := loadASNNetworkBlocks(path)
 	if err != nil || len(blocks) != 1 || blocks[0].info.ASN != 3 {
 		t.Fatalf("blocks=%+v err=%v", blocks, err)
 	}
@@ -175,17 +154,9 @@ func TestLookupCityRecordError(t *testing.T) {
 	}
 }
 
-func TestApplyCityRecordError(t *testing.T) {
-	g := testGeoDB(t)
-	info := &domain.ASInfo{ASN: 1}
-	if applyCityRecord(g.cityDB, net.ParseIP("240.0.0.1"), info) {
-		t.Fatal("expected false for unknown city record")
-	}
-}
-
 func TestResolveDNSZeroASN(t *testing.T) {
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("::1"), "::1")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("::1"))
 	if err != nil || info == nil || info.ASN != 0 {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
@@ -229,7 +200,7 @@ func TestChosenSourceNilPicked(t *testing.T) {
 
 func TestEnrichASInfoNilASN(t *testing.T) {
 	g := New("", "")
-	info, enriched := g.enrichASInfo(net.ParseIP("1.1.1.1"), nil)
+	info, enriched := g.enrichASInfo(context.Background(), nil)
 	if info != nil || enriched {
 		t.Fatalf("info=%+v enriched=%v", info, enriched)
 	}
@@ -496,7 +467,7 @@ func TestDownloadCSVSidecarsExtractError(t *testing.T) {
 func TestLoadASNIndexFromBlocksMissingColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), asnBlocksIPv4Name)
 	_ = os.WriteFile(path, []byte("network,geoname_id\n1.2.3.0/24,1\n"), 0644)
-	if _, err := loadASNIndexFromBlocks(path, nil); err == nil {
+	if _, err := loadASNIndexFromBlocks(path); err == nil {
 		t.Fatal("expected missing columns error")
 	}
 }
@@ -506,7 +477,7 @@ func TestLoadASNIndexFromBlocksEmptyASNField(t *testing.T) {
 	_ = os.WriteFile(path, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
 1.2.3.0/24,,,,0,0,,Org
 `), 0644)
-	idx, err := loadASNIndexFromBlocks(path, nil)
+	idx, err := loadASNIndexFromBlocks(path)
 	if err != nil || len(idx) != 0 {
 		t.Fatalf("idx=%v err=%v", idx, err)
 	}
@@ -515,7 +486,7 @@ func TestLoadASNIndexFromBlocksEmptyASNField(t *testing.T) {
 func TestLoadASNNetworkBlocksMalformedRow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), asnBlocksIPv4Name)
 	_ = os.WriteFile(path, []byte("network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization\n\"bad\n"), 0644)
-	blocks, err := loadASNNetworkBlocks(path, nil)
+	blocks, err := loadASNNetworkBlocks(path)
 	if err != nil || len(blocks) != 0 {
 		t.Fatalf("blocks=%v err=%v", blocks, err)
 	}
@@ -523,9 +494,9 @@ func TestLoadASNNetworkBlocksMalformedRow(t *testing.T) {
 
 func TestStoreResolveCacheReset(t *testing.T) {
 	g := New("", "")
-	g.resolveCache = make(map[string]domain.ASInfo, maxResolveCacheEntries)
+	g.resolveCache = make(map[string]resolveCacheEntry, maxResolveCacheEntries)
 	for i := 0; i < maxResolveCacheEntries; i++ {
-		g.resolveCache[fmt.Sprintf("10.0.0.%d", i)] = domain.ASInfo{ASN: uint32(i + 1)}
+		g.resolveCache[fmt.Sprintf("10.0.0.%d", i)] = resolveCacheEntry{info: domain.ASInfo{ASN: uint32(i + 1)}}
 	}
 	g.storeResolve("9.9.9.9", &domain.ASInfo{ASN: 99})
 	if len(g.resolveCache) != 1 {
@@ -545,18 +516,6 @@ func TestLookupCityRecordHookError(t *testing.T) {
 	}
 }
 
-func TestApplyCityRecordHookError(t *testing.T) {
-	g := testGeoDB(t)
-	old := lookupCityRecord
-	lookupCityRecord = func(*geoip2.Reader, net.IP) (*geoip2.City, error) {
-		return nil, errors.New("city lookup failed")
-	}
-	t.Cleanup(func() { lookupCityRecord = old })
-	if applyCityRecord(g.cityDB, net.ParseIP("2.125.160.216"), &domain.ASInfo{ASN: 1}) {
-		t.Fatal("expected false")
-	}
-}
-
 func TestResolveDNSZeroASNFromTXT(t *testing.T) {
 	old := lookupOriginTXT
 	lookupOriginTXT = func(context.Context, string) ([]string, error) {
@@ -564,7 +523,7 @@ func TestResolveDNSZeroASNFromTXT(t *testing.T) {
 	}
 	t.Cleanup(func() { lookupOriginTXT = old })
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"))
 	if err != nil || info.ASN != 0 {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
@@ -741,7 +700,7 @@ func TestResolveDNSOriginTXTError(t *testing.T) {
 	}
 	t.Cleanup(func() { lookupOriginTXT = old })
 	g := New("", "")
-	if _, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8"); err == nil {
+	if _, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8")); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -760,7 +719,7 @@ func TestResolveDNSOriginAndASNOrg(t *testing.T) {
 		lookupASNTXT = oldASN
 	})
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"))
 	if err != nil || info.ASN != 15169 || info.OrgName == "" {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
@@ -845,8 +804,8 @@ func TestResolveDNSWithoutASNOrgTXT(t *testing.T) {
 		lookupASNTXT = oldASN
 	})
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
-	if err != nil || info.ASN != 15169 || info.CountryCode != "US" {
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"))
+	if err != nil || info.ASN != 15169 || info.CountryCode != "" {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
 }
@@ -892,7 +851,7 @@ func TestResolveDNSASNTXTError(t *testing.T) {
 		lookupASNTXT = oldASN
 	})
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"))
 	if err != nil || info.ASN != 15169 {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
@@ -912,7 +871,7 @@ func TestResolveDNSOriginTwoFields(t *testing.T) {
 		lookupASNTXT = oldASN
 	})
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"))
 	if err != nil || info.CountryCode != "US" || info.OrgName == "" {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}
@@ -959,7 +918,7 @@ func TestResolveDNSEmptyOriginTXT(t *testing.T) {
 	}
 	t.Cleanup(func() { lookupOriginTXT = old })
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"), "8.8.8.8")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("8.8.8.8"))
 	if err != nil || info == nil || info.ASN != 0 {
 		t.Fatalf("info=%+v err=%v", info, err)
 	}

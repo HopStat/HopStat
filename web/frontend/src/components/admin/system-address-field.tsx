@@ -28,7 +28,7 @@ function optionLabel(option: SystemAddressOption, t: (key: string) => string): s
 export function SystemAddressField({ value, options, onChange, family = 'ipv4' }: Props) {
   const { t } = useI18n()
   const optionIPs = useMemo(() => options.map(option => option.ip), [options])
-  const [manual, setManual] = useState(false)
+  const [manual, setManual] = useState(() => value !== '' && !optionIPs.includes(value))
   const selectPlaceholder = t('admin.bgp_select_peering_ip')
   const manualPlaceholder = family === 'ipv6'
     ? t('admin.bgp_manual_ipv6_placeholder')
@@ -37,12 +37,12 @@ export function SystemAddressField({ value, options, onChange, family = 'ipv4' }
   // `manual` is real state — the buttons below toggle it — but it also has to follow the
   // value and the option list, which arrive asynchronously. Adjusting during render is
   // React's guidance for exactly that: an effect would paint the wrong control once first.
+  // Only the button below leaves manual mode, so clearing the input or a refresh of the
+  // option list does not swap the control out from under the user.
   const [seen, setSeen] = useState({ value, optionIPs })
   if (seen.value !== value || seen.optionIPs !== optionIPs) {
     setSeen({ value, optionIPs })
-    if (value === '') {
-      setManual(false)
-    } else if (!optionIPs.includes(value)) {
+    if (value !== '' && !optionIPs.includes(value)) {
       setManual(true)
     }
   }

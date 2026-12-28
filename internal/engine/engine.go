@@ -16,6 +16,7 @@ import (
 	"github.com/HopStat/HopStat/internal/domain"
 	"github.com/HopStat/HopStat/internal/driver"
 	"github.com/HopStat/HopStat/internal/geo"
+	"github.com/HopStat/HopStat/internal/parser"
 )
 
 const (
@@ -23,6 +24,9 @@ const (
 	// RIB reads these are HTTP round trips, and the map must not stretch the query.
 	agentNodeMapTimeout = 6 * time.Second
 	agentNodeMapFanout  = 6
+
+	asPathEnrichFanout  = 8
+	asPathEnrichTimeout = 5 * time.Second
 )
 
 // hasActiveBGPSession is a seam: an established session cannot be faked from outside the
@@ -34,14 +38,8 @@ var hasActiveBGPSession = func(m *bgp.SessionManager, nodeID int64) bool {
 // asForPathFunc is the shape of the AS-path lookup seam.
 type asForPathFunc func(*geo.GeoIPDB, context.Context, uint32) (*domain.ASInfo, error)
 
-// lookupASForPathFn holds the current AS lookup.
-//
-// It is an atomic pointer rather than a plain package-level var because
-// prefetchBGPASPath reads this seam from a goroutine that Execute starts and does
-// not join. A plain var made every test that swapped it a potential data race —
-// that is the race fixed in commit 2cce94a, where a leaked prefetch goroutine read
-// lookupASForPath while another test assigned it. Swapping is now safe from any
-// goroutine, so the class of bug is gone rather than just this instance.
+// lookupASForPathFn holds the current AS lookup. It is atomic because enrichment reads
+// it from several goroutines at once.
 //
 // A nil pointer means "no override installed" and the production lookup runs.
 var lookupASForPathFn atomic.Pointer[asForPathFunc]
@@ -88,18 +86,6 @@ type QueryEngine struct {
 	rateLimit     *RateLimiter
 	geoDB         *geo.GeoIPDB
 	bgpMgr        *bgp.SessionManager
-	prefetchWG    sync.WaitGroup
-}
-
-// waitPrefetch blocks until every AS-path prefetch this engine started has finished.
-//
-// Execute launches prefetchBGPASPath with a bare `go` on a context detached from
-// the caller's, so nothing else observes it. Callers that mutate process-wide state
-// the prefetch reads — the lookupASForPath seam, for one — must await it first, or a
-// leaked goroutine outlives the code that set that state up. Tests use this; in
-// production each query's prefetch is deliberately left to finish on its own.
-func (e *QueryEngine) waitPrefetch() {
-	e.prefetchWG.Wait()
 }
 
 type QueryConfig struct {
@@ -157,10 +143,13 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 	}
 
 	var linesStreamed bool
+	var streamed strings.Builder
 	if opt.OnLine != nil {
 		orig := opt.OnLine
 		opt.OnLine = func(line string) {
 			linesStreamed = true
+			streamed.WriteString(line)
+			streamed.WriteByte('\n')
 			orig(line)
 		}
 	}
@@ -180,7 +169,7 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 			ID:        query.ID,
 			Status:    domain.StatusError,
 			ErrorCode: "NODE_NOT_FOUND",
-			ErrorMsg:  err.Error(),
+			ErrorMsg:  "node not found",
 		}, err
 	}
 
@@ -199,7 +188,7 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 			ID:        query.ID,
 			Status:    domain.StatusError,
 			ErrorCode: "DRIVER_ERROR",
-			ErrorMsg:  err.Error(),
+			ErrorMsg:  "node is unavailable",
 		}, err
 	}
 
@@ -245,20 +234,15 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 	result := &domain.QueryResult{ID: query.ID, Status: domain.StatusRunning}
 	start := time.Now()
 
-	if query.Command == domain.CmdPing || query.Command == domain.CmdTraceroute {
-		e.prefetchWG.Add(1)
-		go func() {
-			defer e.prefetchWG.Done()
-			e.prefetchBGPASPath(context.WithoutCancel(ctx), drv, query.Target, query.NodeID, node.Type, opt)
-		}()
-	}
-
 	err = e.pool.Execute(ctx, func() error {
 		switch query.Command {
 		case domain.CmdPing:
 			pr, err := drv.Ping(ctx, query.Target, query.Options.PingCount)
 			if err != nil {
-				return err
+				if !interrupted(ctx, linesStreamed) {
+					return err
+				}
+				pr, _ = parser.GetParser("generic").ParsePing(streamed.String())
 			}
 			result.Parsed = pr
 			result.Raw = pr.Raw
@@ -266,9 +250,14 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 		case domain.CmdTraceroute:
 			tr, err := drv.Traceroute(ctx, query.Target, query.Options.MaxHops)
 			if err != nil {
-				return err
+				if !interrupted(ctx, linesStreamed) {
+					return err
+				}
+				tr, _ = parser.GetParser("generic").ParseTraceroute(streamed.String())
 			}
-			e.enrichHops(ctx, tr.Hops)
+			enrichCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), asPathEnrichTimeout)
+			e.enrichHops(enrichCtx, tr.Hops)
+			cancel()
 			result.Parsed = tr
 			result.Raw = tr.Raw
 
@@ -290,7 +279,7 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 			if opt.OnLine != nil && result.Raw != "" {
 				emitRawLines(result.Raw, opt.OnLine)
 			}
-			result.ASPathNodes = e.buildNodeASPathMap(ctx, query.Target)
+			result.ASPathNodes = withQueriedNode(e.buildNodeASPathMapFor(ctx, query.Target, node.ID), node, br)
 			e.applyBGPASPath(ctx, br, query.Target, result, opt)
 		}
 		return nil
@@ -326,6 +315,12 @@ func (e *QueryEngine) Execute(ctx context.Context, query *domain.Query, opts ...
 	)
 
 	return result, nil
+}
+
+// interrupted reports whether a command was cut off after it had already produced
+// output, so what arrived can still be shown.
+func interrupted(ctx context.Context, linesStreamed bool) bool {
+	return linesStreamed && ctx.Err() != nil
 }
 
 func (e *QueryEngine) enrichHops(ctx context.Context, hops []domain.Hop) {
@@ -404,6 +399,12 @@ func (e *QueryEngine) lookupBGPRoutes(ctx context.Context, drv driver.NodeDriver
 // with the embedded speaker are read from the shared in-process RIB at no network cost;
 // remote agents that serve BGP lookups are asked over their API.
 func (e *QueryEngine) buildNodeASPathMap(ctx context.Context, prefix string) []domain.NodeASPath {
+	return e.buildNodeASPathMapFor(ctx, prefix, 0)
+}
+
+// buildNodeASPathMapFor counts the queried node toward the minimum, since withQueriedNode
+// adds it to the map afterwards.
+func (e *QueryEngine) buildNodeASPathMapFor(ctx context.Context, prefix string, queriedID int64) []domain.NodeASPath {
 	if e.nodeRepo == nil {
 		return nil
 	}
@@ -414,7 +415,19 @@ func (e *QueryEngine) buildNodeASPathMap(ctx context.Context, prefix string) []d
 
 	ribNodes, agentNodes := e.splitMapNodes(nodes)
 	// With fewer than two nodes the map only repeats the AS path map above it.
-	if len(ribNodes)+len(agentNodes) < 2 {
+	count := len(ribNodes) + len(agentNodes)
+	if count == 1 && queriedID > 0 {
+		only := int64(0)
+		if len(ribNodes) == 1 {
+			only = ribNodes[0].ID
+		} else {
+			only = agentNodes[0].ID
+		}
+		if only != queriedID {
+			count++
+		}
+	}
+	if count < 2 {
 		return nil
 	}
 
@@ -427,6 +440,21 @@ func (e *QueryEngine) buildNodeASPathMap(ctx context.Context, prefix string) []d
 	return append(paths, e.agentNodeASPaths(ctx, agentNodes, prefix)...)
 }
 
+// withQueriedNode keeps the queried node on the map even when it was not one of the
+// nodes the map reads, using the result already computed for it.
+func withQueriedNode(paths []domain.NodeASPath, node *domain.Node, br *domain.BGPResult) []domain.NodeASPath {
+	if len(paths) == 0 {
+		return paths
+	}
+	for _, p := range paths {
+		if p.NodeID == node.ID {
+			return paths
+		}
+	}
+	routes := append([]domain.BGPRoute(nil), br.Routes...)
+	return append(bgp.RoutesToNodeASPaths(node.ID, node.Name, routes), paths...)
+}
+
 // splitMapNodes sorts the nodes into the two ways their routes can be read: the local RIB
 // for nodes holding a session with the embedded speaker, and the agent API for remote
 // nodes that answer BGP lookups themselves.
@@ -436,14 +464,18 @@ func (e *QueryEngine) splitMapNodes(nodes []*domain.Node) ([]bgp.MapNode, []*dom
 	var agentNodes []*domain.Node
 
 	for _, n := range nodes {
-		if n == nil {
+		if n == nil || !n.CanExecute(domain.CmdBGPRoute) {
 			continue
 		}
 		if ribReady && hasActiveBGPSession(e.bgpMgr, n.ID) {
 			ribNodes = append(ribNodes, bgp.MapNode{ID: n.ID, Name: n.Name, Type: n.Type})
 			continue
 		}
-		if n.Type == domain.NodeTypeLGNode && n.CanExecute(domain.CmdBGPRoute) {
+		// lookupBGPRoutes answers for nodes with neighbors from the RIB alone.
+		if ribReady && e.bgpMgr.HasNeighbors(n.ID) {
+			continue
+		}
+		if n.Type == domain.NodeTypeLGNode {
 			agentNodes = append(agentNodes, n)
 		}
 	}
@@ -458,7 +490,8 @@ func (e *QueryEngine) agentNodeASPaths(ctx context.Context, nodes []*domain.Node
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, agentNodeMapTimeout)
+	// Other nodes' output must not stream into the queried node's result.
+	ctx, cancel := context.WithTimeout(domain.WithOnLine(ctx, nil), agentNodeMapTimeout)
 	defer cancel()
 
 	perNode := make([][]domain.NodeASPath, len(nodes))
@@ -558,15 +591,6 @@ func (e *QueryEngine) localAS() uint32 {
 	return e.bgpLocalAS
 }
 
-func (e *QueryEngine) prefetchBGPASPath(ctx context.Context, drv driver.NodeDriver, target string, queryNodeID int64, nodeType domain.NodeType, opt ExecuteOption) {
-	partial := &domain.QueryResult{}
-	br, err := e.lookupBGPRoutes(ctx, drv, target, queryNodeID, nodeType)
-	if err != nil {
-		return
-	}
-	e.applyBGPASPath(ctx, br, target, partial, opt)
-}
-
 func (e *QueryEngine) applyBGPASPath(ctx context.Context, br *domain.BGPResult, target string, result *domain.QueryResult, opt ExecuteOption) {
 	if br == nil {
 		return
@@ -584,13 +608,16 @@ func (e *QueryEngine) applyBGPASPath(ctx context.Context, br *domain.BGPResult, 
 	if br.TargetAS == nil {
 		bgp.EnrichResultTargetAS(ctx, e.geoDB, br, target)
 	}
-	if br.TargetAS == nil || br.TargetAS.ASN == 0 {
-		return
+	if br.TargetAS != nil && br.TargetAS.ASN != 0 {
+		result.ASPath = []uint32{br.TargetAS.ASN}
+		result.ASPathPrefix = strings.TrimSpace(target)
+		e.emitASPathPartial(result, opt)
+		e.ensureTargetASInResult(br, result, opt)
 	}
-	result.ASPath = []uint32{br.TargetAS.ASN}
-	result.ASPathPrefix = strings.TrimSpace(target)
-	e.emitASPathPartial(result, opt)
-	e.ensureTargetASInResult(br, result, opt)
+	// The other nodes on the map still need their AS labels.
+	if len(result.ASPathNodes) > 0 {
+		e.enrichASPath(ctx, br, result, opt)
+	}
 }
 
 func (e *QueryEngine) ensureTargetASInResult(br *domain.BGPResult, result *domain.QueryResult, opt ExecuteOption) {
@@ -620,40 +647,61 @@ func (e *QueryEngine) emitASPathPartial(result *domain.QueryResult, opt ExecuteO
 }
 
 func (e *QueryEngine) enrichASPath(ctx context.Context, br *domain.BGPResult, result *domain.QueryResult, opt ExecuteOption) {
-	if br == nil || len(br.Routes) == 0 {
-		if len(result.ASPathNodes) > 0 {
-			e.emitASPathPartial(result, opt)
-		}
+	if br == nil {
 		return
 	}
-	if len(result.ASPath) == 0 {
-		if route := bgp.BestRoute(br.Routes); route != nil {
+	if route := bgp.BestRoute(br.Routes); route != nil {
+		if len(result.ASPath) == 0 {
 			result.ASPath = append([]uint32(nil), route.ASPath...)
 		}
-	}
-	if result.ASPathPrefix == "" {
-		if route := bgp.BestRoute(br.Routes); route != nil {
+		if result.ASPathPrefix == "" {
 			result.ASPathPrefix = route.Prefix
 		}
 	}
-	if e.geoDB == nil {
+	asns := collectBGPASPathASNs(result, br)
+	if e.geoDB == nil || len(asns) == 0 {
 		e.emitASPathPartial(result, opt)
 		return
 	}
-	result.ASPathEnriched = result.ASPathEnriched[:0]
-	for _, asn := range collectBGPASPathASNs(result, br) {
-		info, err := lookupASForPath(e.geoDB, ctx, asn)
-		if err == nil && info != nil && (info.OrgName != "" || info.ShortName != "" || info.CountryCode != "") {
-			info.ASN = asn
-			if info.CountryCode != "" && info.FlagEmoji == "" {
-				info.FlagEmoji = geo.CountryToFlag(info.CountryCode)
-			}
-			result.ASPathEnriched = append(result.ASPathEnriched, *info)
-		} else {
-			result.ASPathEnriched = append(result.ASPathEnriched, domain.ASInfo{ASN: asn})
-		}
+
+	known := make(map[uint32]domain.ASInfo, len(result.ASPathEnriched))
+	for _, info := range result.ASPathEnriched {
+		known[info.ASN] = info
 	}
+	ctx, cancel := context.WithTimeout(ctx, asPathEnrichTimeout)
+	defer cancel()
+	enriched := make([]domain.ASInfo, len(asns))
+	sem := make(chan struct{}, asPathEnrichFanout)
+	var wg sync.WaitGroup
+	for i, asn := range asns {
+		if info, ok := known[asn]; ok {
+			enriched[i] = info
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			enriched[i] = e.lookupPathAS(ctx, asn)
+		}()
+	}
+	wg.Wait()
+	result.ASPathEnriched = enriched
 	e.emitASPathPartial(result, opt)
+}
+
+func (e *QueryEngine) lookupPathAS(ctx context.Context, asn uint32) domain.ASInfo {
+	info, err := lookupASForPath(e.geoDB, ctx, asn)
+	if err != nil || info == nil || (info.OrgName == "" && info.ShortName == "" && info.CountryCode == "") {
+		return domain.ASInfo{ASN: asn}
+	}
+	out := *info
+	out.ASN = asn
+	if out.CountryCode != "" && out.FlagEmoji == "" {
+		out.FlagEmoji = geo.CountryToFlag(out.CountryCode)
+	}
+	return out
 }
 
 func collectBGPASPathASNs(result *domain.QueryResult, br *domain.BGPResult) []uint32 {
@@ -701,7 +749,7 @@ func SanitizeErrorMsg(err error) string {
 	case errors.Is(err, domain.ErrQueryPoolFull):
 		return "server is busy, try again later"
 	default:
-		if err == context.Canceled || err == context.DeadlineExceeded {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return "command timed out"
 		}
 		return "command execution failed"

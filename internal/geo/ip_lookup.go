@@ -53,7 +53,7 @@ type IPLookupReport struct {
 	CacheNote        string          `json:"cache_note"`
 }
 
-const ipLookupCacheNote = "No per-IP cache. ASN org metadata is stored in memory by ASN number after a successful lookup (not by IP)."
+const ipLookupCacheNote = "This report bypasses the per-IP cache. Normal lookups cache each IP for up to 1 hour (1 minute for failed or incomplete results). ASN metadata is stored in memory by ASN number, and ASNs without a registry country are retried after 1 minute."
 
 func cloneASInfo(info *domain.ASInfo) *domain.ASInfo {
 	if info == nil {
@@ -82,11 +82,11 @@ func chosenSource(blockOk, mmOk bool, picked, block, mm *domain.ASInfo) ResolveS
 	if picked == nil || picked.ASN == 0 {
 		return SourceNone
 	}
-	if blockOk && block != nil && picked.ASN == block.ASN {
-		return SourceBlocks
-	}
 	if mmOk && mm != nil && picked.ASN == mm.ASN {
 		return SourceMMDB
+	}
+	if blockOk && block != nil && picked.ASN == block.ASN {
+		return SourceBlocks
 	}
 	return inferChosenSource(blockOk, mmOk, false)
 }
@@ -95,10 +95,10 @@ var ipLookupChosenSource = chosenSource
 
 func inferChosenSource(blockOk, mmOk, dnsMatched bool) ResolveSource {
 	switch {
-	case blockOk:
-		return SourceBlocks
 	case mmOk:
 		return SourceMMDB
+	case blockOk:
+		return SourceBlocks
 	case dnsMatched:
 		return SourceDNS
 	default:
@@ -106,25 +106,24 @@ func inferChosenSource(blockOk, mmOk, dnsMatched bool) ResolveSource {
 	}
 }
 
-func (g *GeoIPDB) enrichASInfo(parsed net.IP, info *domain.ASInfo) (*domain.ASInfo, bool) {
+func (g *GeoIPDB) enrichASInfoGen(ctx context.Context, gen uint64, info *domain.ASInfo) (*domain.ASInfo, bool) {
 	if info == nil || info.ASN == 0 {
 		return info, false
 	}
 
-	g.mu.RLock()
-	cityDB := g.cityDB
-	g.mu.RUnlock()
-
 	out := *info
-	if cityDB != nil {
-		applyCityRecord(cityDB, parsed, &out)
-	}
-
 	indexEnriched := false
-	if strings.TrimSpace(out.OrgName) == "" && strings.TrimSpace(out.ShortName) == "" {
+	if !hasASName(&out) {
 		if idx, ok := g.lookupASNFromIndex(out.ASN); ok {
 			out = *mergeASInfoPreferExisting(&out, idx)
 			indexEnriched = true
+		}
+	}
+	g.applyASNCountryGen(ctx, gen, &out)
+	if !hasASName(&out) {
+		if reg, err := g.lookupASNRegistry(ctx, out.ASN); err == nil && hasASName(reg) {
+			out = *mergeASInfoPreferExisting(&out, reg)
+			g.rememberASNGen(gen, &out)
 		}
 	}
 	return &out, indexEnriched
@@ -139,15 +138,28 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 	}
 
 	g.mu.RLock()
-	asnDB := g.asnDB
-	cityDB := g.cityDB
+	gen := g.generation
+	cityLoaded := g.cityDB != nil
 	asnBlockIdx := g.asnBlockIdx
 	asnPath := g.asnPath
 	cityPath := g.cityPath
 	blocksCount := len(g.asnNetworkBlocks)
+
+	var mmdb SourceCandidate
+	if g.asnDB != nil {
+		mmdb.Available = true
+		record, err := lookupASNRecord(g.asnDB, parsed)
+		if err != nil {
+			mmdb.Error = err.Error()
+		} else if mm, ok := lookupMMDBFromRecord(record); ok {
+			mmdb.Matched = true
+			mmdb.Info = mm
+		}
+	}
 	g.mu.RUnlock()
 
 	report := &IPLookupReport{
+		MMDB:            mmdb,
 		IP:              parsed.String(),
 		ChosenSource:    SourceNone,
 		BlocksCSVLoaded: blocksCount > 0,
@@ -164,19 +176,8 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 		report.Blocks.Info = cloneASInfo(&blockInfo)
 	}
 
-	report.MMDB.Available = asnDB != nil
-	if asnDB != nil {
-		record, err := lookupASNRecord(asnDB, parsed)
-		if err != nil {
-			report.MMDB.Error = err.Error()
-		} else if mm, ok := lookupMMDBFromRecord(record, cityDB, parsed); ok && mm.ASN > 0 {
-			report.MMDB.Matched = true
-			report.MMDB.Info = cloneASInfo(mm)
-		}
-	}
-
-	blockOk := report.Blocks.Matched && report.Blocks.Info != nil && report.Blocks.Info.ASN > 0
-	mmOk := report.MMDB.Matched && report.MMDB.Info != nil && report.MMDB.Info.ASN > 0
+	blockOk := report.Blocks.Matched
+	mmOk := report.MMDB.Matched
 
 	var blockInfo domain.ASInfo
 	if blockOk {
@@ -184,7 +185,7 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 	}
 	picked := pickASNInfo(report.MMDB.Info, mmOk, blockInfo, blockOk)
 
-	report.DNS.Available = parsed.To4() != nil
+	report.DNS.Available = isPublicIP(parsed)
 	if picked != nil && picked.ASN > 0 {
 		report.DNS.Skipped = report.DNS.Available
 		report.ChosenSource = ipLookupChosenSource(blockOk, mmOk, picked, report.Blocks.Info, report.MMDB.Info)
@@ -192,27 +193,24 @@ func (g *GeoIPDB) LookupIP(ctx context.Context, ip string) (*IPLookupReport, err
 			report.ChosenSource = inferChosenSource(blockOk, mmOk, false)
 		}
 	} else if report.DNS.Available {
-		dnsInfo, dnsErr := g.resolveDNS(ctx, parsed, parsed.String())
+		dnsInfo, dnsErr := g.resolveDNS(ctx, parsed)
 		if dnsErr != nil {
 			report.DNS.Error = dnsErr.Error()
-		} else if dnsInfo != nil && dnsInfo.ASN > 0 {
+		} else if dnsInfo.ASN > 0 {
 			report.DNS.Matched = true
 			report.DNS.Info = cloneASInfo(dnsInfo)
 			picked = cloneASInfo(report.DNS.Info)
-			if cityDB != nil {
-				applyCityRecord(cityDB, parsed, picked)
-			}
 			report.ChosenSource = SourceDNS
 		}
 	}
 
 	if picked != nil && picked.ASN > 0 {
-		enriched, indexUsed := g.enrichASInfo(parsed, picked)
+		enriched, indexUsed := g.enrichASInfoGen(ctx, gen, picked)
 		report.Result = enriched
 		report.ASNIndexEnriched = indexUsed
 	}
 
-	if cityDB != nil {
+	if cityLoaded {
 		if city, err := g.LookupCity(parsed.String()); err == nil {
 			report.City = cityToLookupCity(city)
 		}

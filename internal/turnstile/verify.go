@@ -40,7 +40,7 @@ type siteverifyResult struct {
 func New(cfg Config) *Verifier {
 	hosts := make(map[string]struct{}, len(cfg.Hostnames))
 	for _, hostname := range cfg.Hostnames {
-		hostname = strings.TrimSpace(hostname)
+		hostname = strings.ToLower(strings.TrimSpace(hostname))
 		if hostname == "" {
 			continue
 		}
@@ -122,7 +122,7 @@ func (v *Verifier) Verify(ctx context.Context, token, remoteIP string) error {
 	if err := json.Unmarshal(body, &result); err != nil {
 		return errRejected
 	}
-	if _, ok := v.hostnames[result.Hostname]; !ok || !result.Success || result.Action != ActionQuery {
+	if _, ok := v.hostnames[strings.ToLower(result.Hostname)]; !ok || !result.Success || result.Action != ActionQuery {
 		return errRejected
 	}
 	return nil

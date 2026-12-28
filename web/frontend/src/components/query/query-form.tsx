@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { CornerDownLeft, Info, Loader2 } from 'lucide-react'
+import { CornerDownLeft, Info, Loader2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -10,7 +10,7 @@ import { useSettings } from '@/contexts/settings-context'
 import type { Node, QuerySubmitMeta } from '@/types/domain'
 import { isCommandSlug, slugifyNodeName, type SharedQuery } from '@/lib/query-share'
 import { QueryTargetSuggestions } from '@/components/query/query-target-suggestions'
-import { listQueryHistory, deleteQueryHistory, type QueryHistoryRecord } from '@/lib/query-history-db'
+import { listQueryHistory, deleteQueryHistory, historyKey, type QueryHistoryRecord } from '@/lib/query-history-db'
 import { rankQueryHistory, type RankedQueryHistoryRecord } from '@/lib/query-history-search'
 import { blurActiveFieldPreservingScroll } from '@/lib/mobile-viewport'
 import { QueryErrorAlert } from '@/components/results/query-error-alert'
@@ -33,6 +33,9 @@ interface Props {
   /** Query decoded from a shared link — run once as soon as the node list is available. */
   initialQuery?: SharedQuery | null
 }
+
+const SPACE_ACTIVATED_SELECTOR =
+  'button, a[href], summary, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"], [role="combobox"], [role="option"], [role="menuitem"]'
 
 function isTypingBlocked(el: Element | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false
@@ -86,6 +89,8 @@ function shareSlugForNode(nodes: Node[], nodeId: string): string | null {
 
   const slug = slugifyNodeName(node.name)
   if (!slug || isCommandSlug(slug)) return nodeId
+  // A numeric name that equals another node's id would be read back as that id.
+  if (slug !== nodeId && nodes.some(n => String(n.id) === slug)) return nodeId
   const sameSlug = nodes.filter(n => slugifyNodeName(n.name) === slug)
   return sameSlug.length === 1 ? slug : nodeId
 }
@@ -115,6 +120,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [activeSuggestion, setActiveSuggestion] = useState(-1)
   const [suggestionKeyboardNav, setSuggestionKeyboardNav] = useState(false)
+  // The query whose result is on screen. Offering it again as a suggestion only covers the
+  // result, so it is left out of the history list while that result is shown.
+  const [shownQueryKey, setShownQueryKey] = useState<string | null>(null)
   const nodeSelectRef = useRef<HTMLButtonElement>(null)
   const commandSelectRef = useRef<HTMLButtonElement>(null)
   const targetInputRef = useRef<HTMLInputElement>(null)
@@ -165,9 +173,24 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       .catch(() => {})
   }, [])
 
+  const activeQueryKey = showFormHint ? null : shownQueryKey
+  const rankVisible = useCallback(
+    (entries: QueryHistoryRecord[], query: string) =>
+      rankQueryHistory(
+        activeQueryKey ? entries.filter(e => e.key !== activeQueryKey) : entries,
+        query,
+        command,
+      ),
+    [activeQueryKey, command],
+  )
+
+  const showingThisTarget =
+    activeQueryKey !== null &&
+    historyKey({ command, nodeId: parseInt(selectedNodeId), target }) === activeQueryKey
+
   const suggestions = useMemo(
-    () => rankQueryHistory(history, target, command),
-    [history, target, command],
+    () => rankVisible(history, target),
+    [rankVisible, history, target],
   )
 
   useEffect(() => {
@@ -200,16 +223,18 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   }, [])
 
   async function applySuggestion(entry: RankedQueryHistoryRecord) {
-    const nextNodeId =
-      showNodeRef.current && entry.nodeId > 0 ? String(entry.nodeId) : selectedNodeId
+    // The entry's node may have been removed or disabled since it was recorded.
+    const entryNode = showNodeRef.current ? nodes.find(n => n.id === entry.nodeId) : undefined
+    const nextNodeId = entryNode ? String(entryNode.id) : selectedNodeId
+    const nextCommand = resolveCommandForNode(nodes.find(n => String(n.id) === nextNodeId), entry.command)
     setTarget(entry.target)
-    setCommand(entry.command)
-    if (showNodeRef.current && entry.nodeId > 0) {
-      setNodeId(String(entry.nodeId))
+    setCommand(nextCommand)
+    if (entryNode) {
+      setNodeId(nextNodeId)
     }
     setSuggestionsOpen(false)
     blurActiveFieldPreservingScroll()
-    await submitQuery(entry.command, entry.target, nextNodeId)
+    await submitQuery(nextCommand, entry.target, nextNodeId)
   }
 
   function handleTargetChange(value: string) {
@@ -217,14 +242,35 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     setSuggestionKeyboardNav(false)
     setActiveSuggestion(-1)
     if (document.activeElement === targetInputRef.current) {
-      setSuggestionsOpen(rankQueryHistory(history, value, command).length > 0)
+      setSuggestionsOpen(rankVisible(history, value).length > 0)
     }
   }
 
   async function handleTargetFocus(e: React.FocusEvent<HTMLInputElement>) {
-    targetAnchorRef.current = e.currentTarget.closest('[data-query-target-root]') as HTMLDivElement | null
+    const input = e.currentTarget
+    targetAnchorRef.current = input.closest('[data-query-target-root]') as HTMLDivElement | null
+    if (showingThisTarget) {
+      // Typing then replaces the shown query's target instead of appending to it. Deferred:
+      // a tap's own mouseup would otherwise collapse the selection on iOS.
+      const shownValue = input.value
+      requestAnimationFrame(() => {
+        // The value may already have been replaced or cleared by the time this runs.
+        if (input.value === shownValue) input.setSelectionRange(0, input.value.length)
+      })
+    }
     const entries = await refreshHistory()
-    setSuggestionsOpen(rankQueryHistory(entries, target, command).length > 0)
+    if (showingThisTarget) return
+    // Read the live value: clearing the field focuses it before the new state is rendered.
+    setSuggestionsOpen(rankVisible(entries, input.value).length > 0)
+  }
+
+  function clearTarget() {
+    setTarget('')
+    setError('')
+    setSuggestionKeyboardNav(false)
+    setActiveSuggestion(-1)
+    targetInputRef.current?.focus({ preventScroll: true })
+    setSuggestionsOpen(rankVisible(history, '').length > 0)
   }
 
   function handleTargetKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -269,7 +315,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     try {
       await deleteQueryHistory(key)
       const entries = await refreshHistory()
-      const nextSuggestions = rankQueryHistory(entries, target, command)
+      const nextSuggestions = rankVisible(entries, target)
       setSuggestionsOpen(nextSuggestions.length > 0)
       setSuggestionKeyboardNav(false)
       setActiveSuggestion(-1)
@@ -350,7 +396,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
         targetInputRef.current?.focus()
         setSuggestionKeyboardNav(false)
         setActiveSuggestion(-1)
-        setSuggestionsOpen(rankQueryHistory(history, '', command).length > 0)
+        setSuggestionsOpen(rankVisible(history, '').length > 0)
         e.preventDefault()
         return
       }
@@ -365,13 +411,15 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
 
       if (e.key.length === 1 && !loading) {
         if (active !== targetInputRef.current) {
+          // Space activates the focused control.
+          if (e.key === ' ' && active?.closest(SPACE_ACTIVATED_SELECTOR)) return
           e.preventDefault()
           targetInputRef.current?.focus()
           setTarget(prev => {
-            const next = prev + e.key
+            const next = showingThisTarget ? e.key : prev + e.key
             setSuggestionKeyboardNav(false)
             setActiveSuggestion(-1)
-            setSuggestionsOpen(rankQueryHistory(history, next, command).length > 0)
+            setSuggestionsOpen(rankVisible(history, next).length > 0)
             return next
           })
         }
@@ -380,7 +428,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
 
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [loading, suggestionsOpen, history, command, focusQueryTabField])
+  }, [loading, suggestionsOpen, history, rankVisible, focusQueryTabField, showingThisTarget])
 
   const submitQuery = useCallback(async (cmd: string, tgt: string, nodeIdOverride?: string) => {
     const trimmed = tgt.trim()
@@ -419,6 +467,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
         ...(turnstileToken ? { 'cf-turnstile-response': turnstileToken } : {}),
       })
       const node = nodes.find(n => n.id === parseInt(effectiveNodeId))
+      setShownQueryKey(historyKey({ command: cmd, nodeId: parseInt(effectiveNodeId), target: trimmed }))
       onQuerySubmit({
         queryId: res.query_id,
         command: cmd,
@@ -455,15 +504,19 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
 
   useImperativeHandle(ref, () => ({
     runQuery: async (requested: string, tgt: string, nodeIdOverride?: string) => {
-      const runNodeId = nodeIdOverride ?? selectedNodeId
+      // A quick query can outlive its node; run it on the selected one instead.
+      const override = nodeIdOverride && nodes.some(n => String(n.id) === nodeIdOverride)
+        ? nodeIdOverride
+        : undefined
+      const runNodeId = override ?? selectedNodeId
       const cmd = resolveCommandForNode(nodes.find(n => String(n.id) === runNodeId), requested)
       setCommand(cmd)
       setTarget(tgt)
-      if (nodeIdOverride) {
-        setNodeId(nodeIdOverride)
+      if (override) {
+        setNodeId(override)
       }
       blurActiveFieldPreservingScroll()
-      await submitQuery(cmd, tgt, nodeIdOverride)
+      await submitQuery(cmd, tgt, override)
     },
     refreshHistory: () => refreshHistory().then(() => undefined),
   }), [submitQuery, refreshHistory, selectedNodeId, nodes])
@@ -567,6 +620,19 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     </div>
   )
 
+  const clearButton = target && !loading ? (
+    <button
+      type="button"
+      className="query-line__clear"
+      aria-label={t('query.clear_target')}
+      title={t('query.clear_target')}
+      onMouseDown={e => e.preventDefault()}
+      onClick={clearTarget}
+    >
+      <X className="h-4 w-4" aria-hidden />
+    </button>
+  ) : null
+
   const historySuggestions = (
     <QueryTargetSuggestions
       anchorRef={targetAnchorRef}
@@ -609,7 +675,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
                 <SelectTrigger
                   ref={nodeSelectRef}
                   aria-labelledby="query-field-node"
-                  className={`query-line__node h-8 w-full sm:w-auto min-w-[6rem] sm:min-w-[8rem] max-w-[14rem] gap-3 rounded-none border-0 bg-transparent px-0 py-0 text-sm font-semibold shadow-none! ${querySelectFocusClass} [&>span]:truncate`}
+                  className={`query-line__node h-8 w-full sm:w-auto min-w-0 sm:min-w-[8rem] max-w-[14rem] gap-3 rounded-none border-0 bg-transparent px-0 py-0 text-sm font-semibold shadow-none! ${querySelectFocusClass} [&>span]:truncate`}
                 >
                   <SelectValue placeholder={t('query.select_node')} />
                 </SelectTrigger>
@@ -631,6 +697,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
           <label className="query-line__label" htmlFor="query-field-target">{t('query.field_target')}</label>
           <div className="query-line__target">
             {targetField}
+            {clearButton}
             {submitButton}
           </div>
         </div>

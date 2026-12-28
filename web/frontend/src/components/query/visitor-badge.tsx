@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MapPin } from 'lucide-react'
 import { api } from '@/lib/api-client'
+import { compactAsMapName } from '@/lib/as-info'
 import { CountryFlag } from '@/components/ui/country-flag'
 import { cn } from '@/lib/utils'
 import type { MyIPResult } from '@/types/domain'
@@ -10,10 +11,8 @@ interface Props {
   className?: string
 }
 
-function displayISP(org: string): string {
-  const trimmed = org.trim()
-  if (!trimmed) return ''
-  return trimmed.split(/\s+/)[0] ?? trimmed
+function displayISP(info: MyIPResult): string {
+  return compactAsMapName(info.asn_short ?? '') || compactAsMapName(info.asn_org ?? '')
 }
 
 export function VisitorBadge({ onTraceroute, className }: Props) {
@@ -25,7 +24,7 @@ export function VisitorBadge({ onTraceroute, className }: Props) {
 
   if (!info?.ip) return null
 
-  const isp = displayISP(info.asn_org ?? '')
+  const isp = displayISP(info)
   const city = info.city?.trim() ?? ''
   const cc = info.country_code?.trim().toLocaleUpperCase('en-US') ?? ''
   const titleParts = [info.ip, isp, city, info.country?.trim() || cc].filter(Boolean)

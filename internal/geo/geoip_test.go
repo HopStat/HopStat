@@ -2,10 +2,66 @@ package geo
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/HopStat/HopStat/internal/domain"
 )
+
+func TestApplyASNCountryBranches(t *testing.T) {
+	g := New("", "")
+	g.applyASNCountry(context.Background(), nil)
+	g.applyASNCountry(context.Background(), &domain.ASInfo{})
+
+	g.asnIndex = map[uint32]domain.ASInfo{7: {ASN: 7, OrgName: "Indexed", CountryCode: "TR"}}
+	fromIndex := &domain.ASInfo{ASN: 7, OrgName: "Indexed"}
+	g.applyASNCountry(context.Background(), fromIndex)
+	if fromIndex.CountryCode != "TR" || fromIndex.FlagEmoji == "" {
+		t.Fatalf("index country = %+v", fromIndex)
+	}
+
+	old := lookupASNTXT
+	t.Cleanup(func() { lookupASNTXT = old })
+	lookupASNTXT = func(context.Context, string) ([]string, error) {
+		return nil, errors.New("dns down")
+	}
+	failed := &domain.ASInfo{ASN: 8, OrgName: "NoCountry"}
+	g.applyASNCountry(context.Background(), failed)
+	if failed.CountryCode != "" {
+		t.Fatalf("dns error filled country: %+v", failed)
+	}
+
+	lookupASNTXT = func(context.Context, string) ([]string, error) {
+		return []string{`"9 |  | ripencc | 2000 | EMPTY"`}, nil
+	}
+	empty := &domain.ASInfo{ASN: 9, OrgName: "Empty"}
+	g.applyASNCountry(context.Background(), empty)
+	if empty.CountryCode != "" {
+		t.Fatalf("empty dns country = %+v", empty)
+	}
+
+	lookupASNTXT = func(context.Context, string) ([]string, error) {
+		return []string{`"10 | U | ripencc | 2000 | SHORT"`}, nil
+	}
+	short := &domain.ASInfo{ASN: 10, OrgName: "Short"}
+	g.asnIndex = nil
+	g.applyASNCountry(context.Background(), short)
+	if short.CountryCode != "" || short.FlagEmoji != "" {
+		t.Fatalf("short country = %+v", short)
+	}
+	if g.asnIndex[10].CountryCode != "" {
+		t.Fatalf("cache = %+v", g.asnIndex[10])
+	}
+
+	g.asnIndex = map[uint32]domain.ASInfo{11: {ASN: 11, OrgName: "Flagless", CountryCode: "DE"}}
+	flagless := &domain.ASInfo{ASN: 11, OrgName: "Flagless"}
+	g.applyASNCountry(context.Background(), flagless)
+	if flagless.CountryCode != "DE" || flagless.FlagEmoji == "" {
+		t.Fatalf("flagless index = %+v", flagless)
+	}
+}
 
 func TestParseCymruASNRecord(t *testing.T) {
 	t.Run("arin", func(t *testing.T) {
@@ -113,11 +169,12 @@ func TestGeoIPDBLookupASByNumberUsesMaxMindIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Ensure Team Cymru DNS is skipped when the local index already has the org name.
 	old := lookupASNTXT
 	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
-		t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
-		return nil, nil
+		if name != "AS9121.asn.cymru.com" {
+			t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
+		}
+		return []string{`"9121 | TR | ripencc | 2000 | TTNet, TR"`}, nil
 	}
 	t.Cleanup(func() { lookupASNTXT = old })
 
@@ -129,12 +186,12 @@ func TestGeoIPDBLookupASByNumberUsesMaxMindIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.OrgName != "TTNet" {
-		t.Errorf("org: got %q, want TTNet", info.OrgName)
+	if info.OrgName != "TTNet" || info.CountryCode != "TR" || info.FlagEmoji == "" {
+		t.Errorf("got %+v, want OrgName=TTNet CountryCode=TR with flag", info)
 	}
 }
 
-func TestGeoIPDBLookupASByNumberFillsCountryFromCityDB(t *testing.T) {
+func TestGeoIPDBLookupASByNumberUsesASCountryNotCityDB(t *testing.T) {
 	dir := t.TempDir()
 	blocksPath := filepath.Join(dir, asnBlocksIPv4Name)
 	if err := os.WriteFile(blocksPath, []byte(`network,autonomous_system_number,autonomous_system_organization
@@ -143,10 +200,14 @@ func TestGeoIPDBLookupASByNumberFillsCountryFromCityDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	calls := 0
 	old := lookupASNTXT
 	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
-		t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
-		return nil, nil
+		calls++
+		if name != "AS9121.asn.cymru.com" {
+			t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
+		}
+		return []string{`"9121 | TR | ripencc | 2000 | TTNet, TR"`}, nil
 	}
 	t.Cleanup(func() { lookupASNTXT = old })
 
@@ -155,12 +216,54 @@ func TestGeoIPDBLookupASByNumberFillsCountryFromCityDB(t *testing.T) {
 	g.asnPath = filepath.Join(dir, "missing.mmdb")
 	g.reloadASNIndex()
 
+	city, err := g.LookupCity("2.125.160.216")
+	if err != nil || city == nil || city.CountryISO != "GB" {
+		t.Fatalf("city = %+v err=%v, want GB sample prefix", city, err)
+	}
+
 	info, err := g.LookupASByNumber(context.Background(), 9121)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.OrgName != "TTNet" || info.CountryCode != "GB" || info.FlagEmoji == "" {
-		t.Fatalf("got %+v, want OrgName=TTNet CountryCode=GB with flag", info)
+	if info.OrgName != "TTNet" || info.CountryCode != "TR" || info.FlagEmoji == "" {
+		t.Fatalf("got %+v, want OrgName=TTNet CountryCode=TR with flag", info)
+	}
+
+	again, err := g.LookupASByNumber(context.Background(), 9121)
+	if err != nil || again.CountryCode != "TR" || calls != 1 {
+		t.Fatalf("cached lookup = %+v err=%v calls=%d", again, err, calls)
+	}
+}
+
+func TestResolveASNUsesASCountryNotHopCity(t *testing.T) {
+	dir := t.TempDir()
+	blocksPath := filepath.Join(dir, asnBlocksIPv4Name)
+	if err := os.WriteFile(blocksPath, []byte(`network,autonomous_system_number,autonomous_system_organization
+2.125.160.216/32,43260,DGN
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	old := lookupASNTXT
+	lookupASNTXT = func(_ context.Context, name string) ([]string, error) {
+		if name != "AS43260.asn.cymru.com" {
+			t.Fatalf("unexpected Team Cymru DNS lookup for %s", name)
+		}
+		return []string{`"43260 | TR | ripencc | 2007 | DGN TEKNOLOJI A.S., TR"`}, nil
+	}
+	t.Cleanup(func() { lookupASNTXT = old })
+
+	g := New(filepath.Join(dir, "missing.mmdb"), testCityPath(t))
+	defer g.Close()
+	g.asnPath = filepath.Join(dir, "missing.mmdb")
+	g.reloadASNIndex()
+
+	info, err := g.ResolveASN(context.Background(), "2.125.160.216")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info == nil || info.ASN != 43260 || info.CountryCode != "TR" {
+		t.Fatalf("got %+v, want AS43260 country TR", info)
 	}
 }
 

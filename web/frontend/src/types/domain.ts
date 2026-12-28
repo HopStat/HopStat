@@ -175,6 +175,7 @@ export interface MyIPResult {
   timezone?: string
   asn?: number
   asn_org?: string
+  asn_short?: string
 }
 
 /** One path exactly as it reached the speaker, for the admin lookup tool. */

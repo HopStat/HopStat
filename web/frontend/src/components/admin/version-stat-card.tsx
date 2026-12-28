@@ -207,6 +207,7 @@ export function VersionStatCard() {
         selfUpdateEnabled={status.self_update_enabled}
         onUpdate={applyUpdate}
         confirming={isUpdating}
+        updateError={updateError}
         onDismiss={dismissWhatsNew}
       />
     </>

@@ -31,6 +31,7 @@ function useAnchorPosition(
 ) {
   const [position, setPosition] = useState<{
     top: number
+    openUp: boolean
     left: number
     width: number
     maxHeight: number
@@ -49,19 +50,24 @@ function useAnchorPosition(
       const gap = 6
       const viewportPadding = 8
       const estimatedHeight = Math.min(itemCount * 44 + 8, 256)
-      const spaceBelow = window.innerHeight - rect.bottom - gap - viewportPadding
+      // The visual viewport excludes an open on-screen keyboard; innerHeight does not, and
+      // the list would open underneath the keyboard.
+      const viewportBottom = window.visualViewport
+        ? window.visualViewport.offsetTop + window.visualViewport.height
+        : window.innerHeight
+      const spaceBelow = viewportBottom - rect.bottom - gap - viewportPadding
       const spaceAbove = rect.top - gap - viewportPadding
       const openUp = spaceBelow < Math.min(estimatedHeight, 160) && spaceAbove > spaceBelow
       const maxHeight = Math.max(
         120,
         Math.min(256, openUp ? spaceAbove : spaceBelow),
       )
-      const top = openUp
-        ? Math.max(viewportPadding, rect.top - gap - maxHeight)
-        : rect.bottom + gap
+      // Upward, this is the panel's lower edge, so a short list stays next to the field.
+      const top = openUp ? rect.top - gap : rect.bottom + gap
 
       setPosition({
         top,
+        openUp,
         left: rect.left,
         width: rect.width,
         maxHeight,
@@ -69,11 +75,16 @@ function useAnchorPosition(
     }
 
     update()
+    const vv = window.visualViewport
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
+    vv?.addEventListener('resize', update)
+    vv?.addEventListener('scroll', update)
     return () => {
       window.removeEventListener('resize', update)
       window.removeEventListener('scroll', update, true)
+      vv?.removeEventListener('resize', update)
+      vv?.removeEventListener('scroll', update)
     }
   }, [anchorRef, open, itemCount])
 
@@ -112,6 +123,7 @@ export function QueryTargetSuggestions({
       )}
       style={{
         top: position.top,
+        transform: position.openUp ? 'translateY(-100%)' : undefined,
         left: position.left,
         width: position.width,
       }}
@@ -140,7 +152,7 @@ export function QueryTargetSuggestions({
                   onSelect(entry)
                 }}
                 className={cn(
-                  'flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left transition-colors',
+                  'flex min-h-11 sm:min-h-0 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left transition-colors',
                   active ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/70',
                 )}
               >
@@ -165,7 +177,7 @@ export function QueryTargetSuggestions({
                   onDelete(entry.key)
                 }}
                 className={cn(
-                  'shrink-0 px-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive',
+                  'shrink-0 w-11 sm:w-auto flex items-center justify-center px-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive',
                   active ? 'bg-accent text-muted-foreground hover:text-destructive' : 'opacity-70 group-hover:opacity-100',
                 )}
               >

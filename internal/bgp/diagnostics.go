@@ -276,7 +276,8 @@ func (m *SessionManager) handlePeerStateChange(id int64, neighborAddr string, pr
 	// goroutine may still deliver an in-flight peer-state event afterwards.
 	// Writing m.states[id] unconditionally would resurrect the deleted
 	// neighbor: GetAllStatuses and HasNeighbors would report it as live again.
-	if _, ok := m.neighbors[id]; !ok {
+	entry, ok := m.neighbors[id]
+	if !ok {
 		m.mu.Unlock()
 		return
 	}
@@ -288,8 +289,18 @@ func (m *SessionManager) handlePeerStateChange(id int64, neighborAddr string, pr
 	if since := m.stateSince[id]; !since.IsZero() {
 		inStateFor = now.Sub(since)
 	}
-	m.stateSince[id] = now
-	m.states[id] = next
+	combined := next
+	if entry.dualStack() {
+		if entry.peerStates == nil {
+			entry.peerStates = make(map[string]domain.BGPSessionState, 2)
+		}
+		entry.peerStates[canonicalIP(neighborAddr)] = next
+		combined = entry.combinedState()
+	}
+	if combined != m.states[id] || !entry.dualStack() {
+		m.stateSince[id] = now
+	}
+	m.states[id] = combined
 	m.mu.Unlock()
 
 	m.invalidatePrefixCount(id)
@@ -324,6 +335,31 @@ func (m *SessionManager) handlePeerStateChange(id int64, neighborAddr string, pr
 	}
 }
 
+func (e *neighborEntry) dualStack() bool {
+	return e.neighborIP != "" && e.ipv6NeighborIP != ""
+}
+
+var sessionStateRank = map[domain.BGPSessionState]int{
+	domain.BGPSessionIdle:        0,
+	domain.BGPSessionConnect:     1,
+	domain.BGPSessionActive:      2,
+	domain.BGPSessionOpenSent:    3,
+	domain.BGPSessionOpenConfirm: 4,
+	domain.BGPSessionEstablished: 5,
+}
+
+// combinedState is the furthest-along of a dual-stack neighbour's sessions: one family
+// dropping must not mark the neighbour down while the other still carries routes.
+func (e *neighborEntry) combinedState() domain.BGPSessionState {
+	best := domain.BGPSessionIdle
+	for _, state := range e.peerStates {
+		if sessionStateRank[state] > sessionStateRank[best] {
+			best = state
+		}
+	}
+	return best
+}
+
 func (m *SessionManager) watchStuckSessions(ctx context.Context) {
 	ticker := time.NewTicker(stuckSessionsPollInterval)
 	defer ticker.Stop()
@@ -341,23 +377,43 @@ func (m *SessionManager) watchStuckSessions(ctx context.Context) {
 
 func (m *SessionManager) logStuckSessions(ctx context.Context, lastLogged map[int64]time.Time) {
 	m.mu.RLock()
+	type stuckPeer struct {
+		addr  string
+		state domain.BGPSessionState
+	}
 	type stuck struct {
 		id    int64
 		entry *neighborEntry
-		state domain.BGPSessionState
+		peers []stuckPeer
 		since time.Time
 	}
 	var peers []stuck
 	for id, entry := range m.neighbors {
 		state := m.states[id]
-		if state == domain.BGPSessionEstablished || state == "" {
+		if state == "" {
+			continue
+		}
+		var down []stuckPeer
+		for _, addr := range m.peerAddresses(entry) {
+			peerState := state
+			if entry.peerStates != nil {
+				peerState = entry.peerStates[addr]
+				if peerState == "" {
+					peerState = domain.BGPSessionIdle
+				}
+			}
+			if peerState != domain.BGPSessionEstablished {
+				down = append(down, stuckPeer{addr: addr, state: peerState})
+			}
+		}
+		if len(down) == 0 {
 			continue
 		}
 		since := m.stateSince[id]
 		if since.IsZero() {
 			since = time.Now()
 		}
-		peers = append(peers, stuck{id: id, entry: entry, state: state, since: since})
+		peers = append(peers, stuck{id: id, entry: entry, peers: down, since: since})
 	}
 	m.mu.RUnlock()
 
@@ -370,21 +426,22 @@ func (m *SessionManager) logStuckSessions(ctx context.Context, lastLogged map[in
 			continue
 		}
 
-		for _, addr := range m.peerAddresses(p.entry) {
+		for _, sp := range p.peers {
+			addr, state := sp.addr, sp.state
 			reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			snap, err := m.fetchPeerByAddress(reqCtx, addr)
 			cancel()
 			if err != nil {
 				m.recordEvent(p.id, "warn",
 					fmt.Sprintf("session not established (state=%s, in_state_for=%s); failed to fetch peer stats: %v",
-						p.state, inStateFor.Truncate(time.Second), err),
+						state, inStateFor.Truncate(time.Second), err),
 					addr)
 				continue
 			}
 			msg := fmt.Sprintf("session not established (state=%s, in_state_for=%s); %s",
-				p.state, inStateFor.Truncate(time.Second), formatPeerSnapshot(snap))
-			hint := stuckStateHint(p.state)
-			if p.entry.neighbor != nil && p.entry.neighbor.PassiveMode && (p.state == domain.BGPSessionActive || p.state == domain.BGPSessionConnect) {
+				state, inStateFor.Truncate(time.Second), formatPeerSnapshot(snap))
+			hint := stuckStateHint(state)
+			if p.entry.neighbor != nil && p.entry.neighbor.PassiveMode && (state == domain.BGPSessionActive || state == domain.BGPSessionConnect) {
 				hint = "passive mode — no inbound TCP/179 connection from the peer yet; check the peer's neighbor config and ACLs towards our bind address"
 			}
 			if hint != "" {

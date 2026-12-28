@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -77,6 +78,7 @@ type Updater struct {
 	dlClient      *http.Client
 	statusCacheMu sync.Mutex
 	statusCache   map[string]cachedStatus
+	applyMu       sync.Mutex
 	beforeRestart func()
 }
 
@@ -139,12 +141,20 @@ func (u *Updater) Status(ctx context.Context, since string) (*Status, error) {
 		if cached.err != nil {
 			return nil, cached.err
 		}
-		return cached.status, nil
+		// The admin switch can change while the release info is cached.
+		status := *cached.status
+		u.applySelfUpdateState(&status)
+		return &status, nil
 	}
 
-	// buildStatus always falls back to embedded on GitHub failure; it never returns an error.
-	status, _ := u.buildStatus(ctx, since)
-	u.storeStatusCache(since, status, nil)
+	// buildStatus always falls back to embedded on GitHub failure; it still reports that
+	// failure so the fallback is only cached briefly.
+	status, fetchErr := u.buildStatus(ctx, since)
+	ttl := statusCacheTTL
+	if fetchErr != nil {
+		ttl = statusErrorCacheTTL
+	}
+	u.storeStatusCacheTTL(since, status, nil, ttl)
 	return status, nil
 }
 
@@ -159,34 +169,35 @@ func (u *Updater) cachedStatus(since string) (cachedStatus, bool) {
 }
 
 func (u *Updater) storeStatusCache(since string, status *Status, err error) {
+	ttl := statusCacheTTL
+	if err != nil {
+		ttl = statusErrorCacheTTL
+	}
+	u.storeStatusCacheTTL(since, status, err, ttl)
+}
+
+func (u *Updater) storeStatusCacheTTL(since string, status *Status, err error, ttl time.Duration) {
 	u.statusCacheMu.Lock()
 	defer u.statusCacheMu.Unlock()
 	if u.statusCache == nil {
 		u.statusCache = make(map[string]cachedStatus)
 	}
-	ttl := statusCacheTTL
-	if err != nil {
-		ttl = statusErrorCacheTTL
+	now := time.Now()
+	// since comes from the request, so drop expired keys to keep the map bounded.
+	for key, entry := range u.statusCache {
+		if now.After(entry.until) {
+			delete(u.statusCache, key)
+		}
 	}
-	u.statusCache[since] = cachedStatus{status: status, err: err, until: time.Now().Add(ttl)}
+	u.statusCache[since] = cachedStatus{status: status, err: err, until: now.Add(ttl)}
 }
 
 func (u *Updater) buildStatus(ctx context.Context, since string) (*Status, error) {
 	rel, err := u.fetchLatest(ctx)
 	if err != nil {
 		slog.Warn("github release check failed, using embedded release notes", "error", err)
-		return u.buildStatusFromEmbedded(ctx, since), nil
+		return u.buildStatusFromEmbedded(ctx, since), err
 	}
-	allowed := u.selfUpdateAllowed()
-	supported, reason := SelfUpdateSupported()
-	selfUpdateEnabled := allowed && supported
-	selfUpdateReason := reason
-	if !allowed {
-		selfUpdateReason = selfUpdateDisabledReason
-	} else if supported {
-		selfUpdateReason = ""
-	}
-
 	releaseName := rel.Name
 	releaseNotes := rel.Body
 	var releaseVersions []string
@@ -201,17 +212,29 @@ func (u *Updater) buildStatus(ctx context.Context, since string) (*Status, error
 		}
 	}
 
-	return &Status{
-		Current:           u.current,
-		Latest:            rel.TagName,
-		UpdateAvailable:   isNewer(rel.TagName, u.current),
-		ReleaseURL:        rel.HTMLURL,
-		ReleaseName:       releaseName,
-		ReleaseNotes:      releaseNotes,
-		ReleaseVersions:   releaseVersions,
-		SelfUpdateEnabled: selfUpdateEnabled,
-		SelfUpdateReason:  selfUpdateReason,
-	}, nil
+	status := &Status{
+		Current:         u.current,
+		Latest:          rel.TagName,
+		UpdateAvailable: isNewer(rel.TagName, u.current),
+		ReleaseURL:      rel.HTMLURL,
+		ReleaseName:     releaseName,
+		ReleaseNotes:    releaseNotes,
+		ReleaseVersions: releaseVersions,
+	}
+	u.applySelfUpdateState(status)
+	return status, nil
+}
+
+func (u *Updater) applySelfUpdateState(status *Status) {
+	allowed := u.selfUpdateAllowed()
+	supported, reason := SelfUpdateSupported()
+	status.SelfUpdateEnabled = allowed && supported
+	status.SelfUpdateReason = reason
+	if !allowed {
+		status.SelfUpdateReason = selfUpdateDisabledReason
+	} else if supported {
+		status.SelfUpdateReason = ""
+	}
 }
 
 func (u *Updater) buildStatusFromEmbedded(ctx context.Context, since string) *Status {
@@ -236,27 +259,17 @@ func (u *Updater) buildStatusFromEmbedded(ctx context.Context, since string) *St
 		releaseNotes = note
 	}
 
-	allowed := u.selfUpdateAllowed()
-	supported, reason := SelfUpdateSupported()
-	selfUpdateEnabled := allowed && supported
-	selfUpdateReason := reason
-	if !allowed {
-		selfUpdateReason = selfUpdateDisabledReason
-	} else if supported {
-		selfUpdateReason = ""
+	status := &Status{
+		Current:         u.current,
+		Latest:          latest,
+		UpdateAvailable: isNewer(latest, u.current),
+		ReleaseURL:      fmt.Sprintf("https://github.com/%s/releases/tag/%s", u.repo, latest),
+		ReleaseName:     releaseName,
+		ReleaseNotes:    releaseNotes,
+		ReleaseVersions: releaseVersions,
 	}
-
-	return &Status{
-		Current:           u.current,
-		Latest:            latest,
-		UpdateAvailable:   isNewer(latest, u.current),
-		ReleaseURL:        fmt.Sprintf("https://github.com/%s/releases/tag/%s", u.repo, latest),
-		ReleaseName:       releaseName,
-		ReleaseNotes:      releaseNotes,
-		ReleaseVersions:   releaseVersions,
-		SelfUpdateEnabled: selfUpdateEnabled,
-		SelfUpdateReason:  selfUpdateReason,
-	}
+	u.applySelfUpdateState(status)
+	return status
 }
 
 func setGitHubRequestHeaders(req *http.Request) {
@@ -280,6 +293,12 @@ func (u *Updater) Apply(ctx context.Context) error {
 	if supported, reason := SelfUpdateSupported(); !supported {
 		return fmt.Errorf("self-update not supported: %s", reason)
 	}
+	// Concurrent updates would race on the same temporary file.
+	if !u.applyMu.TryLock() {
+		return fmt.Errorf("an update is already in progress")
+	}
+	defer u.applyMu.Unlock()
+
 	rel, err := u.fetchLatest(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch release: %w", err)
@@ -397,14 +416,14 @@ func (u *Updater) download(ctx context.Context, url, dest string) error {
 		return fmt.Errorf("download returned %d", resp.StatusCode)
 	}
 
-	f, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	// Create exclusively so a planted symlink at dest is never followed.
+	_ = os.Remove(dest)
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-
 	_, err = io.Copy(f, io.LimitReader(resp.Body, 200<<20))
-	return err
+	return errors.Join(err, f.Close())
 }
 
 func (u *Updater) verifyChecksum(ctx context.Context, filePath, assetName, checksumURL string) error {
@@ -448,7 +467,7 @@ func (u *Updater) verifyChecksum(ctx context.Context, filePath, assetName, check
 		return fmt.Errorf("hash binary: %w", err)
 	}
 	got := hex.EncodeToString(h.Sum(nil))
-	if got != expected {
+	if !strings.EqualFold(got, expected) {
 		return fmt.Errorf("SHA256 mismatch: got %s, want %s", got, expected)
 	}
 	slog.Info("checksum verified", "asset", assetName, "sha256", got)
@@ -481,12 +500,12 @@ func parseSemver(v string) [3]int {
 	parts := strings.SplitN(v, ".", 3)
 	var out [3]int
 	for i, p := range parts {
-		p = strings.SplitN(p, "-", 2)[0]
 		n := 0
 		for _, c := range p {
-			if c >= '0' && c <= '9' {
-				n = n*10 + int(c-'0')
+			if c < '0' || c > '9' {
+				break
 			}
+			n = n*10 + int(c-'0')
 		}
 		out[i] = n
 	}

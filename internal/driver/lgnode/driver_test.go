@@ -169,7 +169,7 @@ func TestDriverPingDisabled(t *testing.T) {
 		Type:        domain.NodeTypeLGNode,
 		AgentURL:    "http://localhost:9090",
 		AgentToken:  "test-token",
-		EnabledCmds: []domain.CommandType{},
+		EnabledCmds: []domain.CommandType{domain.CmdBGPRoute},
 	}
 	drv, _ := NewDriver(node, nil)
 

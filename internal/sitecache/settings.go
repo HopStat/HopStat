@@ -14,6 +14,7 @@ import (
 
 var (
 	settingsMu     sync.RWMutex
+	settingsLoadMu sync.Mutex
 	allSettings    map[string]string
 	publicSettings map[string]string
 	localAS        uint32
@@ -25,16 +26,21 @@ var publicSettingKeys = map[string]bool{
 	"header_color": true, "url_website": true, "url_peeringdb": true,
 	"url_contact": true, "url_terms": true, "url_privacy": true,
 	"active_languages": true,
+	"ping_count":       true, "max_hops": true,
 }
 
 // SetLogoUploadsDir configures where uploaded logos are stored for cache-busting.
 func SetLogoUploadsDir(dir string) {
 	if strings.TrimSpace(dir) != "" {
+		settingsMu.Lock()
 		logoUploadsDir = dir
+		settingsMu.Unlock()
 	}
 }
 
 func RefreshSettings(db *sql.DB, bgpLocalAS uint32) error {
+	settingsLoadMu.Lock()
+	defer settingsLoadMu.Unlock()
 	q := queries.New(db)
 	settings, err := q.GetSettings()
 	if err != nil {
@@ -107,7 +113,15 @@ func enrichLogoPath(settings map[string]string) {
 	if !strings.HasPrefix(base, "/logo.") {
 		return
 	}
-	diskPath := filepath.Join(logoUploadsDir, "logo"+strings.TrimPrefix(base, "/logo"))
+	name := strings.TrimPrefix(base, "/")
+	if strings.ContainsAny(name, `/\`) {
+		settings["logo_path"] = base
+		return
+	}
+	settingsMu.RLock()
+	dir := logoUploadsDir
+	settingsMu.RUnlock()
+	diskPath := filepath.Join(dir, name)
 	info, err := os.Stat(diskPath)
 	if err != nil {
 		settings["logo_path"] = base

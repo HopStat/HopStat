@@ -62,4 +62,6 @@ type QueryResult struct {
 	ASPathPrefix   string           `json:"as_path_prefix,omitempty"`
 	ASPathEnriched []ASInfo         `json:"as_path_enriched,omitempty"`
 	ASPathNodes    []NodeASPath     `json:"as_path_nodes,omitempty"`
+	// OutputLines carries the streamed lines to clients that poll for the result.
+	OutputLines []string `json:"output_lines,omitempty"`
 }

@@ -3,12 +3,13 @@ package server
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,8 +54,12 @@ func New(cfg *config.Config, db *sql.DB, geoDB *geo.GeoIPDB, distFS fs.FS, bgpMg
 		c.Next()
 	})
 
-	// Limit request body to 2MB
+	// Limit request bodies: 2MB for a logo plus room for the multipart envelope.
 	router.MaxMultipartMemory = 2 << 20
+	router.Use(func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 3<<20)
+		c.Next()
+	})
 
 	srv := &Server{
 		cfg:          cfg,
@@ -102,7 +107,7 @@ func (s *Server) setupRoutes() {
 	public.Use(middleware.OptionalRateLimit(fc.Enabled, fc.HTTPRateLimitPerMin))
 	{
 		public.GET("/nodes", handler.ListNodes(s.db, credKey, s.bgpMgr))
-		public.GET("/nodes/:id", handler.GetNode(s.db, credKey))
+		public.GET("/nodes/:id", handler.GetPublicNode())
 		public.POST("/query", s.queryHandler.SubmitQuery())
 		public.GET("/query/:id", handler.GetResult(s.db))
 		public.GET("/query/:id/stream", handler.StreamResult(s.db))
@@ -188,6 +193,8 @@ func (s *Server) setupRoutes() {
 	serveLogo := func(ext string) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			c.Header("Cache-Control", "no-cache, must-revalidate")
+			// An SVG opened directly must not run script on this origin.
+			c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 			http.ServeFile(c.Writer, c.Request, filepath.Join(uploadsDir, "logo"+ext))
 		}
 	}
@@ -209,10 +216,12 @@ func (s *Server) setupRoutes() {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		c.Header("Content-Type", "application/javascript; charset=utf-8")
-		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		// The file name carries no content hash, so a long cache would pin an old script.
+		c.Header("Cache-Control", "no-cache")
 		c.Data(http.StatusOK, "application/javascript; charset=utf-8", data)
 	})
+
+	s.setupPWARoutes(r)
 
 	// Serve SPA assets with long cache
 	r.GET("/assets/*filepath", func(c *gin.Context) {
@@ -241,7 +250,9 @@ func (s *Server) setupRoutes() {
 			mime = "text/css; charset=utf-8"
 		case ".js":
 			mime = "application/javascript; charset=utf-8"
-		case ".woff", ".woff2":
+		case ".woff":
+			mime = "font/woff"
+		case ".woff2":
 			mime = "font/woff2"
 		case ".ttf":
 			mime = "font/ttf"
@@ -285,12 +296,13 @@ func (s *Server) setupRoutes() {
 			status = http.StatusNotFound
 		}
 		page := buildPage(c.Request.Context(), c.Request, s.shares)
+		c.Header("Cache-Control", "no-cache")
 		c.Data(status, "text/html; charset=utf-8", applyPage(injectIndexHTML(data), page))
 	})
 }
 
 func (s *Server) Run(ctx context.Context) error {
-	addr := fmt.Sprintf("%s:%d", s.cfg.Server.Host, s.cfg.Server.Port)
+	addr := net.JoinHostPort(strings.Trim(s.cfg.Server.Host, "[]"), strconv.Itoa(s.cfg.Server.Port))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           s.router,
@@ -299,19 +311,20 @@ func (s *Server) Run(ctx context.Context) error {
 
 	slog.Info("server starting", "addr", addr)
 
+	errCh := make(chan error, 1)
 	go func() {
-		var err error
 		if s.cfg.Server.TLSCert != "" && s.cfg.Server.TLSKey != "" {
-			err = srv.ListenAndServeTLS(s.cfg.Server.TLSCert, s.cfg.Server.TLSKey)
-		} else {
-			err = srv.ListenAndServe()
+			errCh <- srv.ListenAndServeTLS(s.cfg.Server.TLSCert, s.cfg.Server.TLSKey)
+			return
 		}
-		if err != nil && err != http.ErrServerClosed {
-			slog.Error("server error", "error", err)
-		}
+		errCh <- srv.ListenAndServe()
 	}()
 
-	<-ctx.Done()
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -4,13 +4,10 @@ import (
 	"encoding/binary"
 	"encoding/csv"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/HopStat/HopStat/internal/domain"
@@ -101,7 +98,11 @@ func (idx *asnBlockIndex) lookup(ip net.IP) (domain.ASInfo, string, bool) {
 		}
 		return domain.ASInfo{}, "", false
 	}
-	addr := netip.AddrFrom16([16]byte(ip.To16()))
+	ip16 := ip.To16()
+	if ip16 == nil {
+		return domain.ASInfo{}, "", false
+	}
+	addr := netip.AddrFrom16([16]byte(ip16))
 	for i := range idx.v6 {
 		key := netip.PrefixFrom(addr, idx.v6[i].maskOnes).Masked().Addr().As16()
 		if blockIdx, ok := idx.v6[i].entries[key]; ok {
@@ -112,8 +113,8 @@ func (idx *asnBlockIndex) lookup(ip net.IP) (domain.ASInfo, string, bool) {
 	return domain.ASInfo{}, "", false
 }
 
-func loadASNNetworkBlocks(blocksPath string, countryByGeoname map[int64]string) ([]asnNetworkBlock, error) {
-	f, err := os.Open(blocksPath)
+func loadASNNetworkBlocks(blocksPath string) ([]asnNetworkBlock, error) {
+	f, err := openBlocksCSV(blocksPath)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +126,7 @@ func loadASNNetworkBlocks(blocksPath string, countryByGeoname map[int64]string) 
 		return nil, fmt.Errorf("read blocks header: %w", err)
 	}
 
-	networkIdx, asnIdx, orgIdx, geonameIdx, regCountryIdx := -1, -1, -1, -1, -1
+	networkIdx, asnIdx, orgIdx := -1, -1, -1
 	for i, col := range header {
 		switch strings.TrimSpace(col) {
 		case "network":
@@ -134,10 +135,6 @@ func loadASNNetworkBlocks(blocksPath string, countryByGeoname map[int64]string) 
 			asnIdx = i
 		case "autonomous_system_organization":
 			orgIdx = i
-		case "geoname_id":
-			geonameIdx = i
-		case "registered_country_geoname_id":
-			regCountryIdx = i
 		}
 	}
 	if networkIdx < 0 || asnIdx < 0 {
@@ -145,49 +142,37 @@ func loadASNNetworkBlocks(blocksPath string, countryByGeoname map[int64]string) 
 	}
 
 	out := make([]asnNetworkBlock, 0, 4096)
-	for {
-		row, err := r.Read()
-		if err == io.EOF {
-			break
+	err = forEachCSVRow(r, func(row []string) {
+		_, ipNet, err := net.ParseCIDR(strings.TrimSpace(row[networkIdx]))
+		if err != nil {
+			return
 		}
-		if err != nil || len(row) <= networkIdx || len(row) <= asnIdx {
-			continue
-		}
-		networkStr := strings.TrimSpace(row[networkIdx])
-		if networkStr == "" {
-			continue
-		}
-		_, ipNet, err := net.ParseCIDR(networkStr)
-		if err != nil || ipNet == nil {
-			continue
-		}
-		asnStr := strings.TrimSpace(row[asnIdx])
-		if asnStr == "" {
-			continue
-		}
-		asn64, err := strconv.ParseUint(asnStr, 10, 32)
-		if err != nil || asn64 == 0 {
-			continue
+		asn := parseASN(row[asnIdx])
+		if asn == 0 {
+			return
 		}
 		org := ""
-		if orgIdx >= 0 && len(row) > orgIdx {
+		if orgIdx >= 0 {
 			org = strings.TrimSpace(row[orgIdx])
 		}
-		info := domain.ASInfo{
-			ASN:       uint32(asn64),
-			OrgName:   org,
-			ShortName: shortenOrgName(org),
+		maskOnes, bits := ipNet.Mask.Size()
+		if bits == 128 && ipNet.IP.To4() != nil {
+			// An IPv4-mapped IPv6 prefix is indexed as IPv4.
+			maskOnes = max(maskOnes-96, 0)
+			ipNet = &net.IPNet{IP: ipNet.IP.To4(), Mask: net.CIDRMask(maskOnes, 32)}
 		}
-		if cc := countryFromGeonameRow(row, geonameIdx, regCountryIdx, countryByGeoname); cc != "" {
-			info.CountryCode = cc
-			info.FlagEmoji = CountryToFlag(cc)
-		}
-		maskOnes, _ := ipNet.Mask.Size()
 		out = append(out, asnNetworkBlock{
 			network:  ipNet,
 			maskOnes: maskOnes,
-			info:     info,
+			info: domain.ASInfo{
+				ASN:       asn,
+				OrgName:   org,
+				ShortName: shortenOrgName(org),
+			},
 		})
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	sort.Slice(out, func(i, j int) bool {
@@ -196,58 +181,13 @@ func loadASNNetworkBlocks(blocksPath string, countryByGeoname map[int64]string) 
 	return out, nil
 }
 
-func countryFromGeonameRow(row []string, geonameIdx, regCountryIdx int, countryByGeoname map[int64]string) string {
-	if countryByGeoname == nil {
-		return ""
-	}
-	if geonameIdx >= 0 && len(row) > geonameIdx {
-		if geoname, err := strconv.ParseInt(strings.TrimSpace(row[geonameIdx]), 10, 64); err == nil && geoname > 0 {
-			if cc := countryByGeoname[geoname]; cc != "" {
-				return cc
-			}
-		}
-	}
-	if regCountryIdx >= 0 && len(row) > regCountryIdx {
-		if geoname, err := strconv.ParseInt(strings.TrimSpace(row[regCountryIdx]), 10, 64); err == nil && geoname > 0 {
-			if cc := countryByGeoname[geoname]; cc != "" {
-				return cc
-			}
-		}
-	}
-	return ""
-}
-
-func lookupLongestASNBlock(blocks []asnNetworkBlock, ip net.IP) (domain.ASInfo, bool) {
-	info, _, ok := lookupLongestASNBlockNetwork(blocks, ip)
-	return info, ok
-}
-
-func lookupLongestASNBlockNetwork(blocks []asnNetworkBlock, ip net.IP) (domain.ASInfo, string, bool) {
-	if len(blocks) == 0 || ip == nil {
-		return domain.ASInfo{}, "", false
-	}
-	for _, block := range blocks {
-		if block.network.Contains(ip) {
-			return block.info, block.network.String(), true
-		}
-	}
-	return domain.ASInfo{}, "", false
-}
-
 func buildASNNetworkBlocks(dbDir string) []asnNetworkBlock {
 	if dbDir == "" {
 		return nil
 	}
-	var countryByGeoname map[int64]string
-	if locPath := filepath.Join(dbDir, cityLocationsName); locPath != "" {
-		if m, err := loadCountryByGeoname(locPath); err == nil {
-			countryByGeoname = m
-		}
-	}
 	merged := make([]asnNetworkBlock, 0, 4096)
 	for _, name := range []string{asnBlocksIPv4Name, asnBlocksIPv6Name} {
-		path := filepath.Join(dbDir, name)
-		part, err := loadASNNetworkBlocks(path, countryByGeoname)
+		part, err := loadASNNetworkBlocks(filepath.Join(dbDir, name))
 		if err != nil {
 			continue
 		}
@@ -262,13 +202,18 @@ func buildASNNetworkBlocks(dbDir string) []asnNetworkBlock {
 	return merged
 }
 
+// pickASNInfo prefers the MMDB so a stale CSV sidecar cannot override a newer
+// database. The CSV block is the fallback when the MMDB has no match.
 func pickASNInfo(mm *domain.ASInfo, mmOk bool, block domain.ASInfo, blockOk bool) *domain.ASInfo {
+	if mmOk && mm != nil && mm.ASN > 0 {
+		if blockOk && block.ASN == mm.ASN && !hasASName(mm) {
+			return mergeASInfoPreferExisting(mm, &block)
+		}
+		return mm
+	}
 	if blockOk && block.ASN > 0 {
 		out := block
 		return &out
-	}
-	if mmOk && mm != nil && mm.ASN > 0 {
-		return mm
 	}
 	return nil
 }

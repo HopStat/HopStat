@@ -58,8 +58,10 @@ func (u *Updater) fetchRawNote(ctx context.Context, version string) (string, err
 	if fetchRawNoteHook != nil {
 		return fetchRawNoteHook(ctx, u.repo, version)
 	}
-	// rawNotesURL always produces a valid URL; io.ReadAll on an HTTP response body never errors.
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, rawNotesURL(u.repo, version), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawNotesURL(u.repo, version), nil)
+	if err != nil {
+		return "", err
+	}
 	req.Header.Set("User-Agent", "hopstat")
 
 	resp, err := u.apiClient.Do(req)
@@ -70,7 +72,10 @@ func (u *Updater) fetchRawNote(ctx context.Context, version string) (string, err
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("raw notes returned %d", resp.StatusCode)
 	}
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil {
+		return "", err
+	}
 	return strings.TrimSpace(string(data)), nil
 }
 
@@ -79,8 +84,10 @@ func (u *Updater) fetchGitTags(ctx context.Context) ([]string, error) {
 		return fetchGitTagsHook(ctx, u.repo)
 	}
 	url := fmt.Sprintf("https://api.github.com/repos/%s/tags?per_page=100", u.repo)
-	// URL is always valid; error from NewRequestWithContext is impossible here.
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
 	setGitHubRequestHeaders(req)
 
 	resp, err := u.apiClient.Do(req)

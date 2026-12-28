@@ -50,17 +50,6 @@ func TestSystemAddresses_Error(t *testing.T) {
 	}
 }
 
-func TestWaitForASPathEnrichment_Timeout(t *testing.T) {
-	queryID := "aspath-timeout"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		Status:         domain.StatusRunning,
-		ASPath:         []uint32{64512, 15169},
-		ASPathEnriched: []domain.ASInfo{{ASN: 64512}},
-	})
-	waitForASPathEnrichment(queryID, 50*time.Millisecond)
-}
-
 func TestSubmitQuery_BGPRoute(t *testing.T) {
 	db := setupDB(t)
 	cfg := testConfig()
@@ -423,7 +412,7 @@ func TestAsSuffixForIP_WithOrg(t *testing.T) {
 }
 
 func TestEnrichProbeSegmentNoIP(t *testing.T) {
-	got := enrichProbeSegment(context.Background(), stubGeo{}, "* * *")
+	got := enrichLineWithAS(context.Background(), stubGeo{}, "* * *")
 	if got != "* * *" {
 		t.Fatalf("got %q", got)
 	}

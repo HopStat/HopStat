@@ -23,7 +23,7 @@ func SeedSettingsFromConfig(q *queries.Queries, cfg *config.Config) error {
 
 	toSet := map[string]string{}
 	seed := func(key, value string) {
-		if stored[key] != "" {
+		if _, ok := stored[key]; ok {
 			return
 		}
 		toSet[key] = value
@@ -36,7 +36,8 @@ func SeedSettingsFromConfig(q *queries.Queries, cfg *config.Config) error {
 		seed(engine.SettingTracerouteTimeoutSec, strconv.Itoa(cfg.Query.TracerouteTimeoutSec))
 	}
 	seed(updater.SettingSelfUpdateEnabled, strconv.FormatBool(cfg.Update.Enabled))
-	if cfg.Audit.RetentionDays > 0 {
+	// Zero is a deliberate "keep everything"; an unset config value arrives here as 90.
+	if cfg.Audit.RetentionDays >= audit.KeepForever {
 		seed(audit.SettingRetentionDays, strconv.Itoa(cfg.Audit.RetentionDays))
 	}
 

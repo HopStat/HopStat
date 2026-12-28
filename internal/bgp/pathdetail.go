@@ -41,33 +41,13 @@ func (m *SessionManager) LookupPathDetails(
 		return nil, err
 	}
 
-	var nodeIPs map[string]struct{}
-	if nodeID > 0 {
-		nodeIPs = m.neighborIPsForNode(nodeID)
-	}
-
 	type pathPair struct {
 		path  *api.Path
 		entry *domain.BGPRouteEntry
 	}
 	var pairs []pathPair
-	list := m.bgpServer.ListPath
-	if lookupListPathHook != nil {
-		list = lookupListPathHook
-	}
-	err = list(ctx, &api.ListPathRequest{
-		TableType: api.TableType_GLOBAL,
-		Family:    family,
-		Prefixes:  []*api.TableLookupPrefix{{Prefix: normalized}},
-	}, func(dst *api.Destination) {
-		for _, path := range dst.Paths {
-			if nodeID > 0 {
-				if _, ok := nodeIPs[path.NeighborIp]; !ok {
-					continue
-				}
-			}
-			pairs = append(pairs, pathPair{path: path, entry: m.pathToRouteEntry(path, dst.Prefix)})
-		}
+	err = m.listNodePaths(ctx, nodeID, normalized, family, func(path *api.Path, dstPrefix string) {
+		pairs = append(pairs, pathPair{path: path, entry: m.pathToRouteEntry(path, dstPrefix)})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bgp path lookup: %w", err)

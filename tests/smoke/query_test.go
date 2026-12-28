@@ -57,11 +57,6 @@ func TestQueryPipelineCompletesForEveryCommand(t *testing.T) {
 			if !contains(events, "result") {
 				t.Errorf("no result event; saw %v", events)
 			}
-			// The frontend listens for a `progress` event. The server never emits one — pin
-			// that so the two sides cannot silently disagree about the event vocabulary.
-			if contains(events, "progress") {
-				t.Errorf("server emitted a progress event; the frontend and server contracts have drifted: %v", events)
-			}
 
 			// The stored result must survive the stream closing, since the frontend falls
 			// back to polling this endpoint when the SSE connection drops.
@@ -75,23 +70,15 @@ func TestQueryPipelineCompletesForEveryCommand(t *testing.T) {
 			if replay["status"] != "done" {
 				t.Errorf("stored status = %v, want done", replay["status"])
 			}
+			if lines, _ := replay["output_lines"].([]interface{}); len(lines) == 0 {
+				t.Errorf("stored result has no output_lines for the polling fallback")
+			}
 		})
 	}
 }
 
-// Documents a real gap, by measuring which agent endpoint the server actually reaches.
-//
-// internal/agent/agent.go registers only /agent/v1/{ping,traceroute,bgp/route,capabilities,
-// health} — there are no /stream routes. But internal/driver/lgnode/driver.go asks for
-// /agent/v1/ping/stream whenever an OnLine callback is set, which the query handler always
-// sets. The driver catches the 404 and silently retries the blocking endpoint.
-//
-// The consequence is not that output disappears — the handler still splits the finished
-// raw output into `output` events — it is that nothing arrives until the command has
-// completely finished. On a standalone node the same query paints the terminal line by
-// line; on a remote node the user watches an empty box and then gets everything at once.
-//
-// Asserting on the endpoints hit is deterministic, where asserting on timing would flake.
+// Older agents have no /stream routes, so the driver falls back to the blocking endpoint.
+// Current agents stream, and the driver then stays on the stream.
 func TestRemoteNodeFallsBackWhenTheAgentHasNoStreamEndpoints(t *testing.T) {
 	c := loggedInClient(t)
 

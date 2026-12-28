@@ -119,7 +119,7 @@ func buildPage(ctx context.Context, r *http.Request, shares snapshotLoader) shar
 		return page
 	}
 
-	q, ok := sharepreview.ParseQueryPath(path, r.URL.Query())
+	q, ok := sharepreview.ParseQueryPath(r.URL.EscapedPath(), r.URL.Query())
 	if !ok {
 		page.URL = ""
 		page.NoIndex = true
@@ -130,7 +130,7 @@ func buildPage(ctx context.Context, r *http.Request, shares snapshotLoader) shar
 	var snap *sharepreview.Snapshot
 	if node := sharepreview.ResolveNode(seoActiveNodes(), q.Node); node != nil {
 		nodeName = node.Name
-		enabled := len(node.EnabledCmds) == 0 || node.CanExecute(domain.CommandType(q.Command))
+		enabled := node.CanExecute(domain.CommandType(q.Command))
 		if enabled && shares != nil {
 			loaded, err := shares.Load(ctx, node.ID, q.Command, q.Target)
 			if err != nil {
@@ -144,7 +144,7 @@ func buildPage(ctx context.Context, r *http.Request, shares snapshotLoader) shar
 	page.Title = title + " | " + siteName
 	page.ShareTitle = title
 	page.Description = desc
-	page.URL = origin + path
+	page.URL = origin + r.URL.EscapedPath()
 	page.NoIndex = true
 	return page
 }

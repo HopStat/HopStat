@@ -138,7 +138,7 @@ func TestDriverAgentRequestFailure(t *testing.T) {
 }
 
 func TestDriverTracerouteDisabled(t *testing.T) {
-	node := &domain.Node{Type: domain.NodeTypeLGNode, EnabledCmds: nil}
+	node := &domain.Node{Type: domain.NodeTypeLGNode, EnabledCmds: []domain.CommandType{domain.CmdPing}}
 	drv, _ := NewDriver(node, nil)
 	if _, err := drv.Traceroute(context.Background(), "8.8.8.8", 30); err != domain.ErrCommandDisabled {
 		t.Fatalf("err = %v", err)
@@ -146,7 +146,7 @@ func TestDriverTracerouteDisabled(t *testing.T) {
 }
 
 func TestDriverBGPRouteDisabled(t *testing.T) {
-	node := &domain.Node{Type: domain.NodeTypeLGNode, EnabledCmds: nil}
+	node := &domain.Node{Type: domain.NodeTypeLGNode, EnabledCmds: []domain.CommandType{domain.CmdPing}}
 	drv, _ := NewDriver(node, nil)
 	if _, err := drv.BGPRoute(context.Background(), "8.8.8.0/24"); err != domain.ErrCommandDisabled {
 		t.Fatalf("err = %v", err)
@@ -186,17 +186,6 @@ func TestReadSSE_DefaultEvent(t *testing.T) {
 	}
 	if len(lines) < 1 {
 		t.Fatalf("lines = %v", lines)
-	}
-}
-
-func TestResolveLocalAgentURLHTTPS(t *testing.T) {
-	got := resolveLocalAgentURL("https://example.com")
-	if got != "https://example.com" {
-		t.Fatalf("got = %q", got)
-	}
-	got = resolveLocalAgentURL("://bad")
-	if got != "://bad" {
-		t.Fatalf("invalid url = %q", got)
 	}
 }
 

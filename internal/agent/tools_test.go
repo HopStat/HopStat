@@ -218,7 +218,7 @@ func TestRunBGPRouteVtysh(t *testing.T) {
 EOF
 exit 0`,
 	})
-	result, err := runBGPRoute(context.Background(), "192.168.1.0/24")
+	result, err := runBGPRoute(context.Background(), "1.1.1.0/24")
 	if err != nil {
 		t.Fatalf("runBGPRoute error: %v", err)
 	}

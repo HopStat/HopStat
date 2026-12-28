@@ -1,4 +1,5 @@
 import { applyBrandColor } from '@/lib/brand-color'
+import { parseQueryLocation } from '@/lib/query-share'
 import {
   applyAppearanceCache,
   applyThemeClass,
@@ -15,6 +16,8 @@ declare global {
 }
 
 function applyDocumentTitle(siteName?: string) {
+  // A shared query link arrives with its own title from the server.
+  if (parseQueryLocation(window.location.pathname, window.location.search)) return
   const name = siteName?.trim()
   if (name) document.title = name
 }

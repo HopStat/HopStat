@@ -11,7 +11,6 @@ var (
 	osStat      = os.Stat
 	osReadFile  = os.ReadFile
 	runtimeGOOS = runtime.GOOS
-	osWriteFile = os.WriteFile
 )
 
 // SelfUpdateSupported reports whether the current process can replace its own binary.
@@ -42,10 +41,11 @@ func SelfUpdateSupported() (bool, string) {
 	}
 
 	dir := filepath.Dir(execPath)
-	testFile := filepath.Join(dir, ".hopstat-write-test")
-	if err := osWriteFile(testFile, []byte("x"), 0644); err != nil {
+	testFile, err := os.CreateTemp(dir, ".hopstat-write-test-*")
+	if err != nil {
 		return false, "binary directory is not writable"
 	}
-	_ = os.Remove(testFile)
+	_ = testFile.Close()
+	_ = os.Remove(testFile.Name())
 	return true, ""
 }

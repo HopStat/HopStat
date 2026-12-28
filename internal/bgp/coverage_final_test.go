@@ -1028,7 +1028,7 @@ func TestLookupRouteNodeFilterViaHook(t *testing.T) {
 	old := lookupListPathHook
 	lookupListPathHook = func(_ context.Context, _ *api.ListPathRequest, fn func(*api.Destination)) error {
 		path, err := apiutil.NewPath(
-			bgp.NewIPAddrPrefix(24, "100.64.0.0"),
+			bgp.NewIPAddrPrefix(24, "198.51.100.0"),
 			false,
 			[]bgp.PathAttributeInterface{
 				bgp.NewPathAttributeOrigin(bgp.BGP_ORIGIN_ATTR_TYPE_INCOMPLETE),
@@ -1041,12 +1041,12 @@ func TestLookupRouteNodeFilterViaHook(t *testing.T) {
 		}
 		path.NeighborIp = "10.0.0.2"
 		path.Best = true
-		fn(&api.Destination{Prefix: "100.64.0.0/24", Paths: []*api.Path{path}})
+		fn(&api.Destination{Prefix: "198.51.100.0/24", Paths: []*api.Path{path}})
 		return nil
 	}
 	defer func() { lookupListPathHook = old }()
 
-	routes, err := mgr.LookupRoute(ctx, 15, "100.64.0.0/24")
+	routes, err := mgr.LookupRoute(ctx, 15, "198.51.100.0/24")
 	if err != nil || len(routes) != 1 || routes[0].NeighborIP != "10.0.0.2" {
 		t.Fatalf("routes = %+v err=%v", routes, err)
 	}
@@ -1104,16 +1104,16 @@ func TestLookupRouteNodeFilterSkipsNonMatching(t *testing.T) {
 	mgr.mu.Unlock()
 	old := lookupListPathHook
 	lookupListPathHook = func(_ context.Context, _ *api.ListPathRequest, fn func(*api.Destination)) error {
-		path, _ := apiutil.NewPath(bgp.NewIPAddrPrefix(24, "100.65.0.0"), false, []bgp.PathAttributeInterface{
+		path, _ := apiutil.NewPath(bgp.NewIPAddrPrefix(24, "198.51.101.0"), false, []bgp.PathAttributeInterface{
 			bgp.NewPathAttributeOrigin(bgp.BGP_ORIGIN_ATTR_TYPE_INCOMPLETE),
 			bgp.NewPathAttributeNextHop("10.0.0.9"),
 		}, time.Now())
 		path.NeighborIp = "10.0.0.9"
-		fn(&api.Destination{Prefix: "100.65.0.0/24", Paths: []*api.Path{path}})
+		fn(&api.Destination{Prefix: "198.51.101.0/24", Paths: []*api.Path{path}})
 		return nil
 	}
 	defer func() { lookupListPathHook = old }()
-	routes, err := mgr.LookupRoute(ctx, 16, "100.65.0.0/24")
+	routes, err := mgr.LookupRoute(ctx, 16, "198.51.101.0/24")
 	if err != nil || len(routes) != 0 {
 		t.Fatalf("routes = %+v err=%v", routes, err)
 	}

@@ -26,41 +26,48 @@ interface GeoIPLookupDialogProps {
 
 export function GeoIPLookupDialog({ ip, open, onOpenChange }: GeoIPLookupDialogProps) {
   const { t } = useI18n()
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [fetched, setFetched] = useState<GeoIPLookupReport | null>(null)
+  // The outcome of the lookup for one address. Anything recorded for another address, or
+  // left over from an earlier opening, is ignored.
+  const [outcome, setOutcome] = useState<{ ip: string; report: GeoIPLookupReport | null; error: string | null } | null>(null)
+  const [openedFor, setOpenedFor] = useState<string | null>(null)
+  const lookupFor = open && ip ? ip : null
+  if (lookupFor !== openedFor) {
+    setOpenedFor(lookupFor)
+    setOutcome(null)
+  }
 
   // A cached report is available synchronously, so it is read during render instead of
   // being copied into state by an effect — copying it cost an extra render and showed the
   // previous address's report for that frame.
-  const cached = open && ip ? reportCache.get(ip) ?? null : null
-  const report = cached ?? fetched
+  const cached = lookupFor ? reportCache.get(lookupFor) ?? null : null
+  const current = lookupFor && outcome?.ip === lookupFor ? outcome : null
+  const report = cached ?? current?.report ?? null
+  const error = cached ? null : current?.error ?? null
+  const loading = Boolean(lookupFor) && !cached && !current
 
   useEffect(() => {
-    if (!open || !ip || reportCache.get(ip)) return
+    if (!lookupFor || reportCache.get(lookupFor)) return
 
     let cancelled = false
     const lookup = async () => {
-      setLoading(true)
-      setError(null)
-      setFetched(null)
       try {
-        const data = await api.get<GeoIPLookupReport>(`/admin/geoip/lookup?ip=${encodeURIComponent(ip)}`)
+        const data = await api.get<GeoIPLookupReport>(`/admin/geoip/lookup?ip=${encodeURIComponent(lookupFor)}`)
+        reportCache.set(lookupFor, data)
         if (cancelled) return
-        reportCache.set(ip, data)
-        setFetched(data)
+        setOutcome({ ip: lookupFor, report: data, error: null })
       } catch (err) {
         if (cancelled) return
-        setFetched(null)
-        setError(err instanceof Error ? err.message : t('admin.geoip_lookup_failed'))
-      } finally {
-        if (!cancelled) setLoading(false)
+        setOutcome({
+          ip: lookupFor,
+          report: null,
+          error: err instanceof Error ? err.message : t('admin.geoip_lookup_failed'),
+        })
       }
     }
 
     void lookup()
     return () => { cancelled = true }
-  }, [open, ip, t])
+  }, [lookupFor, t])
 
   const sources = report
     ? [

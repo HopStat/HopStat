@@ -9,6 +9,7 @@
 package sharepreview
 
 import (
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,10 @@ type Snapshot struct {
 	Prefix   string   `json:"prefix,omitempty"`
 	ASPath   []uint32 `json:"as_path,omitempty"`
 	OriginAS string   `json:"origin_as,omitempty"`
+	// ViaDefaultRoute marks a route reached through the default route; UpstreamAS then
+	// names the AS that default route leads to, which is not the target's origin.
+	ViaDefaultRoute bool   `json:"via_default_route,omitempty"`
+	UpstreamAS      string `json:"upstream_as,omitempty"`
 }
 
 // FromResult condenses a finished query. resolvedTarget is the address the query actually
@@ -74,7 +79,7 @@ func FromResult(command, resolvedTarget string, result *domain.QueryResult, at t
 			if hop.IP == "" || len(hop.RTT) == 0 {
 				continue
 			}
-			snap.Reached = resolvedTarget != "" && hop.IP == resolvedTarget
+			snap.Reached = sameAddress(hop.IP, resolvedTarget)
 			snap.LastRTT = average(hop.RTT)
 			snap.LastAS = asLabel(hop.ASInfo, 0)
 			break
@@ -98,16 +103,52 @@ func FromResult(command, resolvedTarget string, result *domain.QueryResult, at t
 		if n := len(route.ASPath); n > 0 {
 			origin = route.ASPath[n-1]
 		}
-		if p.TargetAS != nil && (origin == 0 || p.TargetAS.ASN == origin) {
-			snap.OriginAS = asLabel(p.TargetAS, origin)
-		} else if origin != 0 {
-			snap.OriginAS = "AS" + strconv.FormatUint(uint64(origin), 10)
+		label := bgpASLabel(origin, p.TargetAS, result.ASPathEnriched)
+		if route.ViaDefaultRoute {
+			snap.ViaDefaultRoute = true
+			if origin != 0 {
+				snap.UpstreamAS = label
+			}
+			break
 		}
+		snap.OriginAS = label
 
 	default:
 		return nil, false
 	}
 	return snap, true
+}
+
+func sameAddress(a, b string) bool {
+	if b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	ipA, errA := netip.ParseAddr(a)
+	ipB, errB := netip.ParseAddr(b)
+	return errA == nil && errB == nil && ipA.Unmap() == ipB.Unmap()
+}
+
+// bgpASLabel names asn from the enriched AS path or the target's AS, preferring an entry
+// that carries an operator name. With no asn it falls back to the target's AS.
+func bgpASLabel(asn uint32, targetAS *domain.ASInfo, enriched []domain.ASInfo) string {
+	if asn == 0 {
+		return asLabel(targetAS, 0)
+	}
+	label := asLabel(nil, asn)
+	for i := range enriched {
+		if enriched[i].ASN == asn {
+			if l := asLabel(&enriched[i], asn); l != label {
+				return l
+			}
+		}
+	}
+	if targetAS != nil && targetAS.ASN == asn {
+		return asLabel(targetAS, asn)
+	}
+	return label
 }
 
 // average is only called with at least one value.

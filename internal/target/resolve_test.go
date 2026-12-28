@@ -112,3 +112,16 @@ func TestIsBlockedIPRejectsLimitedBroadcast(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeBGPLookupBlocksAndCanonicalizesPrefixes(t *testing.T) {
+	ctx := context.Background()
+	for _, p := range []string{"10.0.0.0/8", "0.0.0.0/0", "100.64.0.0/10", "fd00::/8", "8.0.0.0/4"} {
+		if got, err := NormalizeBGPLookup(ctx, p); err == nil {
+			t.Errorf("%s accepted as %s", p, got)
+		}
+	}
+	got, err := NormalizeBGPLookup(ctx, "8.8.8.8/24")
+	if err != nil || got != "8.8.8.0/24" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}

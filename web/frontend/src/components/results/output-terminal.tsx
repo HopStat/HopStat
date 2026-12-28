@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal, Copy, Check } from 'lucide-react'
 import { useI18n } from '@/contexts/i18n-context'
+import { copyToClipboard } from '@/lib/clipboard'
 import { isTracerouteHopLine } from '@/lib/result-parse'
 import { TypewriterStatus } from './typewriter-status'
 
@@ -24,7 +25,7 @@ export function OutputTerminal({ lines, isRunning, animateHops, copyText }: Prop
   }, [lines.length, isRunning])
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(copyText ? copyText() : lines.join('\n'))
+    if (!(await copyToClipboard(copyText ? copyText() : lines.join('\n')))) return
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }

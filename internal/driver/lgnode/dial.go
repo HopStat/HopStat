@@ -44,6 +44,12 @@ func agentDialContext(ctx context.Context, network, addr string) (net.Conn, erro
 		if !target.AllowedAgentIP(ip) {
 			return nil, fmt.Errorf("agent address %s is not allowed", ip)
 		}
+		if prefersLoopback(ctx, ip) {
+			// Nothing on loopback means the agent is bound to the interface address.
+			if conn, err := agentDialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port)); err == nil {
+				return conn, nil
+			}
+		}
 		return agentDialer.DialContext(ctx, network, addr)
 	}
 
@@ -61,11 +67,22 @@ func agentDialContext(ctx context.Context, network, addr string) (net.Conn, erro
 	}
 
 	// Happy eyeballs would need the kernel to pick, but it would pick from an
-	// unvalidated set, so the first address that passed the check is dialled directly.
-	return agentDialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	// unvalidated set, so the validated addresses are dialled directly, in order.
+	var conn net.Conn
+	for _, ip := range ips {
+		conn, err = agentDialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	return conn, err
 }
 
-// agentTransport is the transport every agent client uses. Each new connection is
+// sharedAgentTransport is reused by every driver, which are built per request, so
+// connections are pooled instead of lingering on a discarded transport.
+var sharedAgentTransport http.RoundTripper = agentRoundTripper{agentTransport()}
+
+// agentTransport builds the transport agent clients use. Each new connection is
 // validated by agentDialContext, including the ones made for redirects and the
 // streaming client.
 func agentTransport() *http.Transport {

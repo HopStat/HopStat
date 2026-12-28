@@ -68,6 +68,9 @@ func (r *bgpNeighborRepo) Create(ctx context.Context, neighbor *domain.BGPNeighb
 	if err != nil {
 		return nil, err
 	}
+	if created == nil {
+		return nil, domain.ErrNotFound
+	}
 	return mapBGPNeighbor(created), nil
 }
 
@@ -88,6 +91,9 @@ func (r *bgpNeighborRepo) Update(ctx context.Context, neighbor *domain.BGPNeighb
 	})
 	if err != nil {
 		return nil, err
+	}
+	if updated == nil {
+		return nil, domain.ErrNotFound
 	}
 	return mapBGPNeighbor(updated), nil
 }
@@ -110,5 +116,7 @@ func mapBGPNeighbor(n *queries.BGPNeighbor) *domain.BGPNeighbor {
 		PassiveMode:    n.PassiveMode == 1,
 		PeerType:       domain.PeerTypeFor(n.LocalAS, n.RemoteAS),
 		DefaultRouteAS: n.DefaultRouteAS,
+		CreatedAt:      parseTime(n.CreatedAt),
+		UpdatedAt:      parseTime(n.UpdatedAt),
 	}
 }

@@ -131,11 +131,37 @@ func ListNodes(db *sql.DB, credKey string, bgpMgr *bgp.SessionManager) gin.Handl
 				continue
 			}
 			result[i] = publicNode{
-				Node:      *n,
+				Node:      publicNodeView(n),
 				BGPActive: bgpMgr != nil && bgpMgr.HasActiveSession(n.ID),
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{"data": result})
+	}
+}
+
+// publicNodeView drops the connection details only admins need.
+func publicNodeView(n *domain.Node) domain.Node {
+	out := *n
+	out.AgentToken = ""
+	out.AgentURL = ""
+	out.BGPConfig = nil
+	out.CredentialID = nil
+	return out
+}
+
+func GetPublicNode() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid node id"})
+			return
+		}
+		node, ok := sitecache.NodeByID(id)
+		if !ok {
+			c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": publicNodeView(node)})
 	}
 }
 
@@ -196,9 +222,14 @@ func (h *Handler) SubmitQuery() gin.HandlerFunc {
 			return
 		}
 
+		// protocol is only recorded in the audit log, so keep just the known values.
+		if req.Protocol != "ipv4" && req.Protocol != "ipv6" {
+			req.Protocol = ""
+		}
+
 		// V-01b: Check node's enabled commands (memory cache, no DB round-trip)
 		if node, ok := sitecache.NodeByID(req.NodeID); ok {
-			if len(node.EnabledCmds) > 0 && !node.CanExecute(domain.CommandType(req.Command)) {
+			if !node.CanExecute(domain.CommandType(req.Command)) {
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error":      engine.SanitizeErrorMsg(domain.ErrCommandDisabled),
 					"error_code": engine.ClassifyError(domain.ErrCommandDisabled),
@@ -210,11 +241,12 @@ func (h *Handler) SubmitQuery() gin.HandlerFunc {
 			return
 		}
 
+		siteSettings := sitecache.AllSettings()
 		if req.Options.PingCount <= 0 {
-			req.Options.PingCount = 5
+			req.Options.PingCount = settingInt(siteSettings, "ping_count", 5, 1, 20)
 		}
 		if req.Options.MaxHops <= 0 {
-			req.Options.MaxHops = 30
+			req.Options.MaxHops = settingInt(siteSettings, "max_hops", 30, 1, 64)
 		}
 
 		// V-02: Enforce upper bounds
@@ -265,10 +297,7 @@ func (h *Handler) SubmitQuery() gin.HandlerFunc {
 		// Store running entry immediately so SSE can start streaming
 		queryStore.SetRunning(queryID)
 
-		maxTimeouts := 5
-		if siteSettings := sitecache.AllSettings(); len(siteSettings) > 0 {
-			maxTimeouts = settingInt(siteSettings, "traceroute_max_timeouts", 5, 1, 20)
-		}
+		maxTimeouts := settingInt(siteSettings, "traceroute_max_timeouts", 5, 1, 20)
 
 		// Execute query asynchronously with line streaming
 		go func() {
@@ -315,12 +344,6 @@ func (h *Handler) SubmitQuery() gin.HandlerFunc {
 				slog.Error("query failed", "error", err, "query_id", queryID)
 			}
 			queryStore.MarkOutputComplete(queryID)
-			if !skipASPathWaitForBGP(req.Command, result) {
-				waitForASPathEnrichment(queryID, 8*time.Second)
-			}
-			if stored, ok := queryStore.Get(queryID); ok && stored != nil && result != nil {
-				mergeASPathFields(result, stored)
-			}
 			queryStore.Set(queryID, result)
 
 			if snap, ok := sharepreview.FromResult(req.Command, req.Target, result, time.Now()); ok {
@@ -368,6 +391,9 @@ func GetResult(db *sql.DB) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "query result not found or expired"})
 			return
 		}
+		if result != nil {
+			result.OutputLines, _ = queryStore.GetLines(queryID)
+		}
 
 		c.JSON(http.StatusOK, gin.H{"data": result})
 	}
@@ -389,14 +415,26 @@ func StreamResult(db *sql.DB) gin.HandlerFunc {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
+		c.Header("X-Accel-Buffering", "no")
 
 		flusher, canFlush := c.Writer.(http.Flusher)
 		lastLineIdx := 0
 		lastPartialSig := ""
 		outputDoneSent := false
 		deadline := time.Now().Add(streamResultMaxDuration)
+		lastWrite := time.Now()
 
 		for time.Now().Before(deadline) {
+			if time.Since(lastWrite) >= streamResultHeartbeat {
+				_, _ = c.Writer.WriteString(": keepalive\n\n")
+				if canFlush {
+					flusher.Flush()
+				}
+				lastWrite = time.Now()
+			}
+			// Read completion before the lines, so no line appended in between is missed.
+			complete := queryStore.IsOutputComplete(queryID)
+			result, ok := queryStore.Get(queryID)
 			// Stream new output lines
 			lines, _ := queryStore.GetLines(queryID)
 			for idx := lastLineIdx; idx < len(lines); idx++ {
@@ -405,12 +443,13 @@ func StreamResult(db *sql.DB) gin.HandlerFunc {
 			}
 			if len(lines) > lastLineIdx {
 				lastLineIdx = len(lines)
+				lastWrite = time.Now()
 				if canFlush {
 					flusher.Flush()
 				}
 			}
 
-			if !outputDoneSent && queryStore.IsOutputComplete(queryID) {
+			if !outputDoneSent && complete {
 				_, _ = c.Writer.WriteString("event: output_done\ndata: {}\n\n")
 				outputDoneSent = true
 				if canFlush {
@@ -418,9 +457,11 @@ func StreamResult(db *sql.DB) gin.HandlerFunc {
 				}
 			}
 
+			if !ok || result == nil {
+				return
+			}
 			// Stream partial parsed data (BGP AS path, community matches)
-			result, ok := queryStore.Get(queryID)
-			if ok && result.Status == domain.StatusRunning {
+			if result.Status == domain.StatusRunning {
 				payload, _ := json.Marshal(gin.H{
 					"parsed":           result.Parsed,
 					"raw":              result.Raw,
@@ -441,7 +482,7 @@ func StreamResult(db *sql.DB) gin.HandlerFunc {
 			}
 
 			// Check for final result
-			if ok && (result.Status == domain.StatusDone || result.Status == domain.StatusError) {
+			if result.Status == domain.StatusDone || result.Status == domain.StatusError {
 				data, _ := json.Marshal(result)
 				_, _ = c.Writer.WriteString("event: result\ndata: " + string(data) + "\n\n")
 				if canFlush {
@@ -602,6 +643,11 @@ func CreateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 			return
 		}
 
+		if (req.Lat != nil && (*req.Lat < -90 || *req.Lat > 90)) || (req.Lon != nil && (*req.Lon < -180 || *req.Lon > 180)) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid coordinates"})
+			return
+		}
+
 		enabledCmds := domain.NormalizeEnabledCmdStrings(req.EnabledCmds)
 		if len(enabledCmds) == 0 {
 			enabledCmds = domain.DefaultEnabledCmds()
@@ -645,18 +691,19 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 			return
 		}
 
+		// Pointers tell an omitted field from one the admin deliberately cleared.
 		var req struct {
-			Name        string   `json:"name"`
-			Description string   `json:"description"`
-			Type        string   `json:"type"`
-			City        string   `json:"city"`
-			Country     string   `json:"country"`
-			Lat         *float64 `json:"lat"`
-			Lon         *float64 `json:"lon"`
-			Active      *bool    `json:"active"`
-			EnabledCmds []string `json:"enabled_cmds"`
-			AgentURL    string   `json:"agent_url"`
-			AgentToken  string   `json:"agent_token"`
+			Name        string          `json:"name"`
+			Description *string         `json:"description"`
+			Type        string          `json:"type"`
+			City        *string         `json:"city"`
+			Country     *string         `json:"country"`
+			Lat         json.RawMessage `json:"lat"`
+			Lon         json.RawMessage `json:"lon"`
+			Active      *bool           `json:"active"`
+			EnabledCmds []string        `json:"enabled_cmds"`
+			AgentURL    *string         `json:"agent_url"`
+			AgentToken  string          `json:"agent_token"`
 		}
 
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -674,8 +721,8 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 		if req.Name != "" {
 			node.Name = req.Name
 		}
-		if req.Description != "" {
-			node.Description = req.Description
+		if req.Description != nil {
+			node.Description = *req.Description
 		}
 		if req.Type != "" {
 			if req.Type != "standalone" && req.Type != "lg_node" {
@@ -684,18 +731,19 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 			}
 			node.Type = domain.NodeType(req.Type)
 		}
-		if req.City != "" {
-			node.City = req.City
+		if req.City != nil {
+			node.City = *req.City
 		}
-		if req.Country != "" {
-			node.Country = req.Country
+		if req.Country != nil {
+			node.Country = *req.Country
 		}
-		if req.Lat != nil {
-			node.Lat = req.Lat
+		lat, latErr := patchCoordinate(node.Lat, req.Lat, 90)
+		lon, lonErr := patchCoordinate(node.Lon, req.Lon, 180)
+		if latErr != nil || lonErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid coordinates"})
+			return
 		}
-		if req.Lon != nil {
-			node.Lon = req.Lon
-		}
+		node.Lat, node.Lon = lat, lon
 		if req.Active != nil {
 			node.Active = *req.Active
 		}
@@ -707,7 +755,9 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 			}
 			node.EnabledCmds = enabledCmds
 		}
-		node.AgentURL = req.AgentURL
+		if req.AgentURL != nil {
+			node.AgentURL = *req.AgentURL
+		}
 		if req.AgentToken != "" {
 			node.AgentToken = req.AgentToken
 		}
@@ -728,6 +778,22 @@ func UpdateNode(db *sql.DB, credKey string) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, gin.H{"data": updated})
 	}
+}
+
+// patchCoordinate applies an optional coordinate update: absent keeps the current value,
+// null clears it.
+func patchCoordinate(current *float64, raw json.RawMessage, limit float64) (*float64, error) {
+	if len(raw) == 0 {
+		return current, nil
+	}
+	var v *float64
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil, err
+	}
+	if v != nil && (*v < -limit || *v > limit) {
+		return nil, fmt.Errorf("coordinate out of range")
+	}
+	return v, nil
 }
 
 func SetDefaultNode(db *sql.DB, credKey string) gin.HandlerFunc {
@@ -778,8 +844,22 @@ func DeleteNode(db *sql.DB, credKey string, bgpMgr *bgp.SessionManager) gin.Hand
 			c.JSON(http.StatusInternalServerError, gin.H{"error": sanitizeError(err)})
 			return
 		}
+		// quick_queries.node_id has no foreign key, so detach it by hand.
+		clearErr := queries.New(db).ClearQuickQueryNode(context.WithoutCancel(c.Request.Context()), id)
 		if err := refreshNodesCacheFn(db, credKey); err != nil {
 			slog.Warn("failed to refresh node cache", "error", err)
+		}
+		// Node-scoped community rules are deleted along with the node.
+		if err := refreshCommunitiesCacheFn(db); err != nil {
+			slog.Warn("failed to refresh community cache", "error", err)
+		}
+		if err := quickQueriesRefreshFn(db); err != nil {
+			slog.Warn("failed to refresh quick query cache", "error", err)
+		}
+		if clearErr != nil {
+			slog.Error("failed to clear quick query node", "node_id", id, "error", clearErr)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": sanitizeError(clearErr)})
+			return
 		}
 		c.JSON(http.StatusOK, gin.H{"data": "deleted"})
 	}
@@ -821,17 +901,6 @@ func TestNode(db *sql.DB, credKey string, cfg *config.Config) gin.HandlerFunc {
 				return
 			}
 		}
-		if node.Type == domain.NodeTypeStandalone && strings.TrimSpace(node.AgentToken) == "" {
-			c.JSON(http.StatusOK, gin.H{
-				"data": gin.H{
-					"status":  "error",
-					"message": "agent token is not configured",
-					"node_id": node.ID,
-				},
-			})
-			return
-		}
-
 		// Create driver and test connection (same path as main-page queries)
 		testCtx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 		defer cancel()
@@ -1033,6 +1102,11 @@ func UpdateAccount(db *sql.DB) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid email format"})
 			return
 		}
+		// bcrypt refuses anything longer than 72 bytes.
+		if len(req.NewPassword) > 72 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "new password must be at most 72 bytes"})
+			return
+		}
 
 		userRepo := repo.NewUserRepo(db)
 		user, err := userRepo.GetByID(c.Request.Context(), id)
@@ -1042,7 +1116,7 @@ func UpdateAccount(db *sql.DB) gin.HandlerFunc {
 		}
 
 		if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.CurrentPassword)); err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid current password"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid current password"})
 			return
 		}
 
@@ -1092,7 +1166,8 @@ func UpdateAccount(db *sql.DB) gin.HandlerFunc {
 }
 
 // MyIP returns the client's IP address with optional GeoIP enrichment.
-// MaxMind databases are used when loaded; ASN/org/country fall back to Team Cymru DNS.
+// Location comes only from the city database: an AS's registry country says where the
+// network is registered, not where the visitor is. ASN/org fall back to Team Cymru DNS.
 func MyIP(geoDB *geo.GeoIPDB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := c.ClientIP()
@@ -1122,11 +1197,8 @@ func MyIP(geoDB *geo.GeoIPDB) gin.HandlerFunc {
 			if org := strings.TrimSpace(asn.OrgName); org != "" {
 				resp["asn_org"] = org
 			}
-			if _, hasCountry := resp["country_code"]; !hasCountry {
-				if cc := strings.TrimSpace(asn.CountryCode); cc != "" {
-					resp["country_code"] = cc
-					resp["country_flag"] = geo.CountryToFlag(cc)
-				}
+			if short := strings.TrimSpace(asn.ShortName); short != "" {
+				resp["asn_short"] = short
 			}
 		}
 
@@ -1156,43 +1228,60 @@ func ListCommunityRules(db *sql.DB) gin.HandlerFunc {
 	}
 }
 
+type communityRuleRequest struct {
+	Community   string `json:"community" binding:"required"`
+	Severity    string `json:"severity"`
+	MessageI18n string `json:"message_i18n"`
+	Scope       string `json:"scope"`
+	NodeID      *int64 `json:"node_id"`
+	Active      bool   `json:"active"`
+}
+
+func (req communityRuleRequest) rule(id int64) (*domain.CommunityRule, string) {
+	severity := domain.NormalizeSeverity(domain.Severity(req.Severity))
+	switch severity {
+	case "":
+		severity = domain.SeverityInfo
+	case domain.SeverityAlert, domain.SeverityWarning, domain.SeverityInfo, domain.SeveritySuccess:
+	default:
+		return nil, "invalid severity: must be alert, warning, info, or success"
+	}
+	scope := req.Scope
+	var nodeID *int64
+	switch scope {
+	case "":
+		scope = "global"
+	case "global":
+	case "node":
+		if req.NodeID == nil || *req.NodeID <= 0 {
+			return nil, "node_id is required for node-scoped rules"
+		}
+		nodeID = req.NodeID
+	default:
+		return nil, "invalid scope: must be 'global' or 'node'"
+	}
+	return &domain.CommunityRule{
+		ID:          id,
+		Community:   req.Community,
+		Severity:    severity,
+		MessageI18n: req.MessageI18n,
+		Scope:       scope,
+		NodeID:      nodeID,
+		Active:      req.Active,
+	}, ""
+}
+
 func CreateCommunityRule(db *sql.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
-			Community   string `json:"community" binding:"required"`
-			Severity    string `json:"severity"`
-			MessageI18n string `json:"message_i18n"`
-			Scope       string `json:"scope"`
-			Active      bool   `json:"active"`
-		}
+		var req communityRuleRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		validSeverities := map[domain.Severity]bool{
-			domain.SeverityAlert: true, domain.SeverityWarning: true,
-			domain.SeverityInfo: true, domain.SeveritySuccess: true,
-		}
-		severity := domain.NormalizeSeverity(domain.Severity(req.Severity))
-		if severity == "" {
-			severity = domain.SeverityInfo
-		} else if !validSeverities[severity] {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid severity: must be alert, warning, info, or success"})
+		rule, msg := req.rule(0)
+		if msg != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": msg})
 			return
-		}
-		scope := req.Scope
-		if scope == "" {
-			scope = "global"
-		} else if scope != "global" && scope != "node" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scope: must be 'global' or 'node'"})
-			return
-		}
-		rule := &domain.CommunityRule{
-			Community:   req.Community,
-			Severity:    severity,
-			MessageI18n: req.MessageI18n,
-			Scope:       scope,
-			Active:      req.Active,
 		}
 		repo := repo.NewCommunityRuleRepo(db)
 		created, err := repo.Create(c.Request.Context(), rule)
@@ -1215,42 +1304,15 @@ func UpdateCommunityRule(db *sql.DB) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
 			return
 		}
-		var req struct {
-			Community   string `json:"community" binding:"required"`
-			Severity    string `json:"severity"`
-			MessageI18n string `json:"message_i18n"`
-			Scope       string `json:"scope"`
-			Active      bool   `json:"active"`
-		}
+		var req communityRuleRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		validSeverities := map[domain.Severity]bool{
-			domain.SeverityAlert: true, domain.SeverityWarning: true,
-			domain.SeverityInfo: true, domain.SeveritySuccess: true,
-		}
-		severity := domain.NormalizeSeverity(domain.Severity(req.Severity))
-		if severity == "" {
-			severity = domain.SeverityInfo
-		} else if !validSeverities[severity] {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid severity: must be alert, warning, info, or success"})
+		rule, msg := req.rule(id)
+		if msg != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": msg})
 			return
-		}
-		scope := req.Scope
-		if scope == "" {
-			scope = "global"
-		} else if scope != "global" && scope != "node" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid scope: must be 'global' or 'node'"})
-			return
-		}
-		rule := &domain.CommunityRule{
-			ID:          id,
-			Community:   req.Community,
-			Severity:    severity,
-			MessageI18n: req.MessageI18n,
-			Scope:       scope,
-			Active:      req.Active,
 		}
 		repo := repo.NewCommunityRuleRepo(db)
 		updated, err := repo.Update(c.Request.Context(), rule)
@@ -1361,9 +1423,11 @@ var exportAuditFlushFn = func(w *csv.Writer) error {
 
 var streamResultPollInterval = 2 * time.Second
 
-var streamResultMaxDuration = 60 * time.Second
+// A stream must outlive the longest query an admin can allow.
+var streamResultMaxDuration = (engine.MaxTimeoutSec + 60) * time.Second
 
-var asPathEnrichmentTimeUntilFn = time.Until
+// Proxies close idle connections; a comment line keeps a quiet stream open.
+var streamResultHeartbeat = 15 * time.Second
 
 var loginUpdateLastLogin = func(ctx context.Context, userRepo domain.UserRepository, userID int64) error {
 	return userRepo.UpdateLastLogin(ctx, userID)
@@ -1520,6 +1584,7 @@ func validateNumericSettings(filtered map[string]string) error {
 		if err != nil || n < bounds[0] || n > bounds[1] {
 			return fmt.Errorf("%s must be a whole number between %d and %d", key, bounds[0], bounds[1])
 		}
+		filtered[key] = strconv.Itoa(n)
 	}
 	return nil
 }
@@ -1632,7 +1697,7 @@ var ipRegex = regexp.MustCompile(`\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b`)
 
 var (
 	tracerouteHopRe    = regexp.MustCompile(`^(\s*\d+)\s+(.+)$`)
-	tracerouteHostIPRe = regexp.MustCompile(`(\S+?)\s+\((\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\)`)
+	tracerouteHostIPRe = regexp.MustCompile(`(\S+?)\s+\((\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]+)\)`)
 )
 
 // tracerouteLineIP returns the responder IP from a traceroute hop line.
@@ -1642,103 +1707,28 @@ func tracerouteLineIP(line string) string {
 	if m := tracerouteHostIPRe.FindStringSubmatch(line); len(m) >= 3 {
 		return m[2]
 	}
+	for _, field := range strings.Fields(line) {
+		if strings.Contains(field, ":") && net.ParseIP(field) != nil {
+			return field
+		}
+	}
 	if m := ipRegex.FindStringSubmatch(line); len(m) >= 2 {
 		return m[1]
 	}
 	return ""
 }
 
+func isPublicHopIP(ip string) bool {
+	parsed := net.ParseIP(ip)
+	return parsed != nil && !target.IsBlockedIP(parsed)
+}
+
 // svgEventHandlers matches any on* attribute (e.g. onload=, onbegin=, onclick=).
 // Applied to lowercased SVG content to catch mixed-case bypasses.
-var svgEventHandlers = regexp.MustCompile(`\bon[a-z]+=`)
+var svgEventHandlers = regexp.MustCompile(`\bon[a-z]+\s*=`)
 
 // svgExternalRef matches external URL references in href/src/xlink:href attributes.
 var svgExternalRef = regexp.MustCompile(`(?:x?link:href|href|src)\s*=\s*["']https?://`)
-
-func mergeASPathFields(dest, stored *domain.QueryResult) {
-	if dest == nil || stored == nil {
-		return
-	}
-	if len(dest.ASPath) == 0 && len(stored.ASPath) > 0 {
-		dest.ASPath = stored.ASPath
-	}
-	if dest.ASPathPrefix == "" && stored.ASPathPrefix != "" {
-		dest.ASPathPrefix = stored.ASPathPrefix
-	}
-	if len(dest.ASPathNodes) == 0 && len(stored.ASPathNodes) > 0 {
-		dest.ASPathNodes = stored.ASPathNodes
-	}
-	if len(stored.ASPathEnriched) == 0 {
-		return
-	}
-	if len(stored.ASPathEnriched) > len(dest.ASPathEnriched) || !asPathEnrichedHasLabels(dest.ASPathEnriched) {
-		dest.ASPathEnriched = stored.ASPathEnriched
-	}
-}
-
-func asPathEnrichedHasLabels(entries []domain.ASInfo) bool {
-	for _, e := range entries {
-		if strings.TrimSpace(e.OrgName) != "" || strings.TrimSpace(e.ShortName) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func skipASPathWaitForBGP(command string, result *domain.QueryResult) bool {
-	if command != string(domain.CmdBGPRoute) || result == nil {
-		return false
-	}
-	br, ok := result.Parsed.(*domain.BGPResult)
-	if !ok || br == nil {
-		return false
-	}
-	return len(br.Routes) == 0
-}
-
-func waitForASPathEnrichment(queryID string, timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		stored, ok := queryStore.Get(queryID)
-		if ok && asPathEnrichmentReady(stored) {
-			return
-		}
-		wait := asPathEnrichmentTimeUntilFn(deadline)
-		if wait <= 0 {
-			return
-		}
-		if wait > 100*time.Millisecond {
-			wait = 100 * time.Millisecond
-		}
-		ch := queryStore.NotifyCh(queryID)
-		select {
-		case <-ch:
-		case <-time.After(wait):
-		}
-	}
-}
-
-func asPathEnrichmentReady(r *domain.QueryResult) bool {
-	if r == nil || len(r.ASPath) == 0 {
-		return true
-	}
-	need := uniqueASNsInPath(r.ASPath)
-	if need == 0 {
-		return true
-	}
-	return len(r.ASPathEnriched) >= need
-}
-
-func uniqueASNsInPath(path []uint32) int {
-	seen := make(map[uint32]struct{})
-	for _, asn := range path {
-		if asn == 0 {
-			continue
-		}
-		seen[asn] = struct{}{}
-	}
-	return len(seen)
-}
 
 func enrichLineWithAS(ctx context.Context, geoDB interface {
 	ResolveASN(context.Context, string) (*domain.ASInfo, error)
@@ -1775,7 +1765,7 @@ func formatTracerouteLine(ctx context.Context, geoDB interface {
 	pad := strings.Repeat(" ", len(hopPrefix)+2)
 	var b strings.Builder
 	for i, probe := range probes {
-		segment := enrichProbeSegment(ctx, geoDB, probe)
+		segment := enrichLineWithAS(ctx, geoDB, probe)
 		if i == 0 {
 			b.WriteString(hopPrefix)
 			b.WriteString("  ")
@@ -1802,12 +1792,14 @@ func splitTracerouteProbes(body string) []string {
 	for i, loc := range locs {
 		start := loc[0]
 		end := len(body)
+		if i == 0 {
+			// Keep probes that timed out before the first responder.
+			start = 0
+		}
 		if i+1 < len(locs) {
 			end = locs[i+1][0]
 		}
-		if segment := strings.TrimSpace(body[start:end]); segment != "" {
-			out = append(out, segment)
-		}
+		out = append(out, strings.TrimSpace(body[start:end]))
 	}
 	return out
 }
@@ -1817,11 +1809,7 @@ func distinctPublicIPs(segments []string) []string {
 	var ips []string
 	for _, seg := range segments {
 		ip := tracerouteLineIP(seg)
-		if ip == "" {
-			continue
-		}
-		parsed := net.ParseIP(ip)
-		if parsed == nil || parsed.IsPrivate() || parsed.IsLoopback() || parsed.IsLinkLocalUnicast() {
+		if !isPublicHopIP(ip) {
 			continue
 		}
 		if _, ok := seen[ip]; ok {
@@ -1833,21 +1821,10 @@ func distinctPublicIPs(segments []string) []string {
 	return ips
 }
 
-func enrichProbeSegment(ctx context.Context, geoDB interface {
-	ResolveASN(context.Context, string) (*domain.ASInfo, error)
-}, segment string) string {
-	ip := tracerouteLineIP(segment)
-	if ip == "" {
-		return segment
-	}
-	return segment + asSuffixForIP(ctx, geoDB, ip)
-}
-
 func asSuffixForIP(ctx context.Context, geoDB interface {
 	ResolveASN(context.Context, string) (*domain.ASInfo, error)
 }, ip string) string {
-	parsed := net.ParseIP(ip)
-	if parsed == nil || parsed.IsPrivate() || parsed.IsLoopback() || parsed.IsLinkLocalUnicast() {
+	if !isPublicHopIP(ip) {
 		return ""
 	}
 	info, err := geoDB.ResolveASN(ctx, ip)
@@ -1862,13 +1839,13 @@ func asSuffixForIP(ctx context.Context, geoDB interface {
 			return r
 		}, s)
 	}
-	suffix := " [AS" + strconv.FormatUint(uint64(info.ASN), 10) + " -"
+	suffix := " [AS" + strconv.FormatUint(uint64(info.ASN), 10)
 	name := sanitizeName(geo.FormatTracerouteOrgName(info.OrgName))
 	if name == "" {
 		name = sanitizeName(geo.FormatTracerouteOrgName(info.ShortName))
 	}
 	if name != "" {
-		suffix += " " + name
+		suffix += " - " + name
 	}
 	suffix += "]"
 	return suffix

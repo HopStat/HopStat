@@ -36,6 +36,18 @@ func injectIndexHTML(indexHTML []byte) []byte {
 		[]byte("<title>"+html.EscapeString(siteName)+"</title>"),
 		1,
 	)
+	out = bytes.Replace(
+		out,
+		[]byte(`<meta name="apple-mobile-web-app-title" content="Looking Glass" />`),
+		[]byte(`<meta name="apple-mobile-web-app-title" content="`+html.EscapeString(siteName)+`" />`),
+		1,
+	)
+	out = bytes.Replace(
+		out,
+		[]byte(`<meta name="theme-color" content="#1e293b" />`),
+		[]byte(`<meta name="theme-color" content="`+html.EscapeString(headerColor)+`" />`),
+		1,
+	)
 
 	payload, err := indexHTMLMarshal(map[string]string{
 		"header_color":     headerColor,

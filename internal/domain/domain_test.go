@@ -20,8 +20,11 @@ func TestNodeCanExecute(t *testing.T) {
 
 func TestNodeCanExecuteEmpty(t *testing.T) {
 	node := &Node{EnabledCmds: []CommandType{}}
-	if node.CanExecute(CmdPing) {
-		t.Error("empty cmds should not allow any command")
+	if !node.CanExecute(CmdPing) {
+		t.Error("empty cmds should allow supported commands")
+	}
+	if node.CanExecute("bogus") {
+		t.Error("empty cmds should not allow unknown commands")
 	}
 }
 

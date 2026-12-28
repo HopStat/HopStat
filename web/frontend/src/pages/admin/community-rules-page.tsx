@@ -13,39 +13,52 @@ import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
 import { useI18n } from '@/contexts/i18n-context'
 import { communitySeverityBadgeVariant, communitySeverityLabel, normalizeCommunitySeverity } from '@/lib/community-severity'
-import type { CommunityRule } from '@/types/domain'
+import type { CommunityRule, Node } from '@/types/domain'
+
+const allNodesValue = '__all__'
 
 export function CommunityRulesPage() {
   const { t } = useI18n()
   const [rules, setRules] = useState<CommunityRule[]>([])
+  const [nodes, setNodes] = useState<Node[]>([])
   const [dialogOpen, setDialogOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editRule, setEditRule] = useState<CommunityRule | null>(null)
-  const [form, setForm] = useState({ community: '', severity: 'info' as string, message_i18n: '', scope: 'global', active: true })
+  const [form, setForm] = useState({ community: '', severity: 'info' as string, message_i18n: '', node_id: allNodesValue, active: true })
 
-  const load = () => api.get<CommunityRule[]>('/admin/community-rules').then(setRules).catch(() => {})
+  const load = () => {
+    api.get<CommunityRule[]>('/admin/community-rules').then(setRules).catch(() => {})
+    api.get<Node[]>('/admin/nodes').then(setNodes).catch(() => {})
+  }
   useEffect(() => { load() }, [])
 
   function openCreate() {
     setEditRule(null)
-    setForm({ community: '', severity: 'info', message_i18n: '', scope: 'global', active: true })
+    setForm({ community: '', severity: 'info', message_i18n: '', node_id: allNodesValue, active: true })
     setDialogOpen(true)
   }
 
   function openEdit(rule: CommunityRule) {
     setEditRule(rule)
-    setForm({ community: rule.community, severity: normalizeCommunitySeverity(rule.severity), message_i18n: rule.message_i18n, scope: rule.scope, active: rule.active })
+    setForm({ community: rule.community, severity: normalizeCommunitySeverity(rule.severity), message_i18n: rule.message_i18n, node_id: rule.scope === 'node' && rule.node_id ? String(rule.node_id) : allNodesValue, active: rule.active })
     setDialogOpen(true)
   }
 
   async function handleSave() {
     setSaving(true)
     try {
-      const body = { ...form }
+      const scoped = form.node_id !== allNodesValue
+      const body = {
+        ...form,
+        scope: scoped ? 'node' : 'global',
+        node_id: scoped ? Number(form.node_id) : null,
+      }
       if (editRule) await api.put(`/admin/community-rules/${editRule.id}`, body)
       else await api.post('/admin/community-rules', body)
       setDialogOpen(false)
       load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Save failed')
     } finally {
       setSaving(false)
     }
@@ -127,6 +140,18 @@ export function CommunityRulesPage() {
               </Select>
             </div>
             <div className="space-y-2"><Label>{t('admin.message')}</Label><textarea className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={form.message_i18n} onChange={e => setForm({ ...form, message_i18n: e.target.value })} /></div>
+            <div className="space-y-2">
+              <Label>{t('query.node')}</Label>
+              <Select value={form.node_id} onValueChange={v => setForm({ ...form, node_id: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={allNodesValue}>{t('admin.bgp_lookup_all_nodes')}</SelectItem>
+                  {nodes.map(n => (
+                    <SelectItem key={n.id} value={String(n.id)}>{n.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="flex items-center gap-3">
               <Switch
                 id="community-rule-active"

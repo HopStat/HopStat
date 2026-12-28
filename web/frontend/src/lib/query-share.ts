@@ -43,7 +43,7 @@ export function slugifyNodeName(name: string): string {
 
 /** True for slugs that would be read back as a command, so they must not be used as node slugs. */
 export function isCommandSlug(slug: string): boolean {
-  return slug in COMMAND_SLUGS
+  return Object.hasOwn(COMMAND_SLUGS, slug)
 }
 
 /** Builds the shareable location, e.g. `/bgp/1.1.1.0/24` or `/sofia/ping/8.8.8.8`. */
@@ -67,10 +67,10 @@ export function parseQueryLocation(pathname: string, search = ''): SharedQuery |
   const segments = pathname.split('/').filter(segment => segment.length > 0)
 
   let node: string | null = null
-  let command = COMMAND_SLUGS[segments[0]]
+  let command = isCommandSlug(segments[0]) ? COMMAND_SLUGS[segments[0]] : undefined
   let targetSegments = segments.slice(1)
 
-  if (!command && segments.length > 1 && COMMAND_SLUGS[segments[1]]) {
+  if (!command && segments.length > 1 && isCommandSlug(segments[1])) {
     node = decodeSegment(segments[0])
     command = COMMAND_SLUGS[segments[1]]
     targetSegments = segments.slice(2)

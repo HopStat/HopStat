@@ -75,6 +75,8 @@ export function QuickQueriesPage() {
       else await api.post('/admin/quick-queries', body)
       setDialogOpen(false)
       load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Save failed')
     } finally {
       setSaving(false)
     }

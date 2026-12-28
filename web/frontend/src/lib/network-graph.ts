@@ -404,7 +404,7 @@ export function buildNetworkGraph(
       const chain = pathId(id, !alternate, index)
       hops.forEach(hop => {
         const info = byAsn.get(hop.asn)
-        touchVertex(asKey(hop.asn), () => ({
+        const vertex = touchVertex(asKey(hop.asn), () => ({
           key: asKey(hop.asn),
           kind: 'as',
           label: formatASLabel(hop.asn, hop.count),
@@ -422,6 +422,12 @@ export function buildNetworkGraph(
           backupFor: [],
           paths: [],
         }), id, alternate, chain)
+        // One box stands for every path through this AS, so a prepend count is shown only
+        // when all of them agree on it.
+        if (vertex.count !== hop.count) {
+          vertex.count = 1
+          vertex.label = formatASLabel(hop.asn, 1)
+        }
       })
 
       linkVertices(nodeKey(id), asKey(hops[0].asn), id, entry, chain)

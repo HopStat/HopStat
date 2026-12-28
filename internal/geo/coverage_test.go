@@ -35,8 +35,18 @@ func newTestUpdater(geoDB *GeoIPDB) *Updater {
 	return u
 }
 
+func stubASNLookup(t *testing.T) {
+	t.Helper()
+	old := lookupASNTXT
+	lookupASNTXT = func(context.Context, string) ([]string, error) {
+		return []string{`"0 | TR | ripencc | 2000 | TEST"`}, nil
+	}
+	t.Cleanup(func() { lookupASNTXT = old })
+}
+
 func testGeoDB(t *testing.T) *GeoIPDB {
 	t.Helper()
+	stubASNLookup(t)
 	g := New(testASNPath(t), testCityPath(t))
 	if !g.Enabled() {
 		t.Fatal("expected test geo databases to load")
@@ -76,18 +86,14 @@ func TestLookupMMDBHelpers(t *testing.T) {
 	g := testGeoDB(t)
 	g.mu.RLock()
 	asnDB := g.asnDB
-	cityDB := g.cityDB
 	g.mu.RUnlock()
 
 	ip := parseIP("1.128.0.1")
-	info, ok := lookupMMDB(asnDB, cityDB, ip)
+	info, ok := lookupMMDB(asnDB, ip)
 	if !ok || info.ASN != 1221 {
 		t.Fatalf("lookupMMDB = %+v ok=%v", info, ok)
 	}
-	if !applyCityRecord(cityDB, parseIP("2.125.160.216"), info) {
-		t.Fatal("expected city record applied")
-	}
-	if _, ok2 := lookupMMDB(asnDB, cityDB, parseIP("240.0.0.1")); ok2 {
+	if _, ok2 := lookupMMDB(asnDB, parseIP("240.0.0.1")); ok2 {
 		t.Fatal("expected miss for unknown IP")
 	}
 }
@@ -98,7 +104,7 @@ func parseIP(s string) net.IP {
 
 func TestResolveCacheOverflow(t *testing.T) {
 	g := New("", "")
-	g.resolveCache = make(map[string]domain.ASInfo, maxResolveCacheEntries)
+	g.resolveCache = make(map[string]resolveCacheEntry, maxResolveCacheEntries)
 	for i := 0; i < maxResolveCacheEntries+1; i++ {
 		g.storeResolve("1.2.3.4", &domain.ASInfo{ASN: uint32(i + 1)})
 	}

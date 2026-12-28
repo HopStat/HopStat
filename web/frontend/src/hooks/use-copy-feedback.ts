@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { copyToClipboard } from '@/lib/clipboard'
 
 /**
  * Copy state shared by every way of copying one result, so clicking the result itself
@@ -8,12 +9,11 @@ export function useCopyFeedback(text: () => string) {
   const [copied, setCopied] = useState(false)
 
   const copy = useCallback(() => {
-    navigator.clipboard.writeText(text())
-      .then(() => {
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
-      })
-      .catch(() => {})
+    void copyToClipboard(text()).then(ok => {
+      if (!ok) return
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
   }, [text])
 
   return { copied, copy }

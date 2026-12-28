@@ -26,7 +26,7 @@ function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   })
 }
 
-function historyKey(input: QueryHistorySaveInput): string {
+export function historyKey(input: Pick<QueryHistorySaveInput, 'command' | 'nodeId' | 'target'>): string {
   return `${input.command}|${input.nodeId}|${input.target.trim().toLowerCase()}`
 }
 

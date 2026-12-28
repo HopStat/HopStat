@@ -8,6 +8,11 @@ interface UseQueryStreamReturn {
   outputComplete: boolean
 }
 
+// Two seconds keeps polling well inside the default HTTP rate limit.
+const POLL_INTERVAL_MS = 2000
+// The longest query timeout an admin can set (600s) plus a margin.
+const POLL_MAX_DURATION_MS = 660_000
+
 function mergeAsPathEnriched(
   data: { as_path?: number[]; as_path_enriched?: ASInfo[] },
   prev: QueryResult | null,
@@ -122,60 +127,61 @@ export function useQueryStream(queryId: string | null): UseQueryStreamReturn {
       } catch { /* ignore parse errors */ }
     })
 
-    es.addEventListener('progress', (e) => {
-      try {
-        const data = JSON.parse(e.data)
-        if (data.status) {
-          setResult(prev => prev ? { ...prev, status: data.status } : { id: queryId, status: data.status, raw: '', parsed: null, duration_ms: 0, error_msg: '', error_code: '', matched_rules: [], as_path: [], as_path_enriched: [] })
-        }
-      } catch { /* ignore */ }
-    })
+    let cancelled = false
 
     es.onerror = () => {
-      if (finished) {
-        es.close()
-        return
-      }
       es.close()
-      // Fallback to polling with limited retries for transient errors
-      let pollCount = 0
+      if (finished || cancelled || intervalRef.current) return
+      // Fallback to polling for as long as the longest allowed query can run.
+      const deadline = Date.now() + POLL_MAX_DURATION_MS
       let consecutiveErrors = 0
+      let inFlight = false
+      const stop = () => {
+        clearInterval(interval)
+        if (intervalRef.current === interval) intervalRef.current = null
+      }
       const interval = setInterval(async () => {
-        pollCount++
-        if (pollCount > 60) {
-          clearInterval(interval)
-          intervalRef.current = null
+        if (inFlight) return
+        if (Date.now() > deadline) {
+          stop()
           setError('Timeout')
           return
         }
+        inFlight = true
         try {
           const res = await fetch(`/api/v1/query/${queryId}`)
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
           const json = await res.json()
-          const data = json.data as QueryResult
+          if (cancelled) return
+          const { output_lines: outputLines, ...data } = json.data as QueryResult & { output_lines?: string[] }
           consecutiveErrors = 0
-          setResult(data)
-          if (data.raw) {
-            setLines(data.raw.split('\n').filter(l => l.length > 0))
+          setResult(prev => mergeQueryStreamResult(queryId, data, prev))
+          if (outputLines?.length) {
+            setLines(outputLines)
+          } else if (data.raw) {
+            setLines(prev => prev.length > 0 ? prev : data.raw.split('\n').filter(l => l.length > 0))
           }
           if (data.status === 'done' || data.status === 'error') {
+            finished = true
             setOutputComplete(true)
-            clearInterval(interval)
-            intervalRef.current = null
+            stop()
           }
         } catch {
+          if (cancelled) return
           consecutiveErrors++
           if (consecutiveErrors >= 5) {
-            clearInterval(interval)
-            intervalRef.current = null
+            stop()
             setError('Failed to fetch result')
           }
+        } finally {
+          inFlight = false
         }
-      }, 1000)
+      }, POLL_INTERVAL_MS)
       intervalRef.current = interval
     }
 
     return () => {
+      cancelled = true
       es.close()
       esRef.current = null
       if (intervalRef.current) {

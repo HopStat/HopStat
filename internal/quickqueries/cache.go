@@ -12,6 +12,8 @@ import (
 var (
 	mu     sync.RWMutex
 	cached []domain.QuickQuery
+	// loadMu serialises reloads so an older read cannot overwrite a newer one.
+	loadMu sync.Mutex
 )
 
 func mapQuery(item *queries.QuickQuery) domain.QuickQuery {
@@ -38,6 +40,8 @@ func mapQueryNodeID(item *queries.QuickQuery) *int64 {
 }
 
 func Load(db *sql.DB) error {
+	loadMu.Lock()
+	defer loadMu.Unlock()
 	q := queries.New(db)
 	items, err := q.GetAllQuickQueries(context.Background())
 	if err != nil {

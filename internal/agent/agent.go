@@ -3,10 +3,10 @@ package agent
 import (
 	"context"
 	"crypto/subtle"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,31 +42,42 @@ func (a *Agent) setupRoutes() {
 	v1 := r.Group("/agent/v1")
 	{
 		v1.POST("/ping", a.handlePing)
+		v1.POST("/ping/stream", a.handlePingStream)
 		v1.POST("/traceroute", a.handleTraceroute)
+		v1.POST("/traceroute/stream", a.handleTracerouteStream)
 		v1.POST("/bgp/route", a.handleBGPRoute)
 		v1.GET("/capabilities", a.handleCapabilities)
 		v1.GET("/health", a.handleHealth)
 	}
 }
 
+// agentWriteTimeout outlasts the longest query timeout the server accepts (600s).
+const agentWriteTimeout = 11 * time.Minute
+
 func (a *Agent) Run(ctx context.Context) error {
-	addr := fmt.Sprintf("%s:%d", a.cfg.Server.Host, a.cfg.Agent.Port)
+	addr := net.JoinHostPort(a.cfg.Server.Host, strconv.Itoa(a.cfg.Agent.Port))
 	a.server = &http.Server{
-		Addr:         addr,
-		Handler:      http.MaxBytesHandler(a.router, 1<<20), // 1 MiB max body
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 120 * time.Second,
+		Addr:              addr,
+		Handler:           http.MaxBytesHandler(a.router, 1<<20), // 1 MiB max body
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      agentWriteTimeout,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	slog.Info("agent starting", "addr", addr)
 
+	errCh := make(chan error, 1)
 	go func() {
-		if err := a.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("agent server error", "error", err)
-		}
+		errCh <- a.server.ListenAndServe()
 	}()
 
-	<-ctx.Done()
+	select {
+	case err := <-errCh:
+		slog.Error("agent server error", "error", err)
+		return err
+	case <-ctx.Done():
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -74,6 +85,7 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 func agentAuth(token string) gin.HandlerFunc {
+	want := []byte("Bearer " + token)
 	return func(c *gin.Context) {
 		auth := c.GetHeader("Authorization")
 		if auth == "" {
@@ -81,7 +93,7 @@ func agentAuth(token string) gin.HandlerFunc {
 			return
 		}
 
-		if subtle.ConstantTimeCompare([]byte(auth), []byte("Bearer "+token)) != 1 {
+		if strings.TrimSpace(token) == "" || subtle.ConstantTimeCompare([]byte(auth), want) != 1 {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
@@ -90,20 +102,46 @@ func agentAuth(token string) gin.HandlerFunc {
 	}
 }
 
-func (a *Agent) handlePing(c *gin.Context) {
-	var req struct {
-		Target string `json:"target" binding:"required"`
-		Count  int    `json:"count"`
-	}
+type pingRequest struct {
+	Target string `json:"target" binding:"required"`
+	Count  int    `json:"count"`
+}
+
+func bindPing(c *gin.Context) (pingRequest, bool) {
+	var req pingRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+		return req, false
 	}
 	if req.Count <= 0 {
 		req.Count = 5
 	}
-	if req.Count > 50 {
-		req.Count = 50
+	req.Count = min(req.Count, 50)
+	return req, true
+}
+
+type tracerouteRequest struct {
+	Target  string `json:"target" binding:"required"`
+	MaxHops int    `json:"max_hops"`
+}
+
+func bindTraceroute(c *gin.Context) (tracerouteRequest, bool) {
+	var req tracerouteRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return req, false
+	}
+	if req.MaxHops <= 0 {
+		req.MaxHops = 30
+	}
+	req.MaxHops = min(req.MaxHops, 64)
+	return req, true
+}
+
+func (a *Agent) handlePing(c *gin.Context) {
+	req, ok := bindPing(c)
+	if !ok {
+		return
 	}
 
 	result, err := runPing(c.Request.Context(), req.Target, req.Count)
@@ -119,19 +157,9 @@ func (a *Agent) handlePing(c *gin.Context) {
 }
 
 func (a *Agent) handleTraceroute(c *gin.Context) {
-	var req struct {
-		Target  string `json:"target" binding:"required"`
-		MaxHops int    `json:"max_hops"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	req, ok := bindTraceroute(c)
+	if !ok {
 		return
-	}
-	if req.MaxHops <= 0 {
-		req.MaxHops = 30
-	}
-	if req.MaxHops > 64 {
-		req.MaxHops = 64
 	}
 
 	result, err := runTraceroute(c.Request.Context(), req.Target, req.MaxHops)

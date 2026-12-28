@@ -13,16 +13,6 @@ type RouteFallback struct {
 	DefaultRouteAS uint32
 }
 
-func NewRouteFallback(localAS, defaultRouteAS uint32) *RouteFallback {
-	if localAS == 0 || defaultRouteAS == 0 {
-		return nil
-	}
-	return &RouteFallback{
-		LocalAS:        localAS,
-		DefaultRouteAS: defaultRouteAS,
-	}
-}
-
 func DefaultRoutePrefix(normalized string) string {
 	if ip := targetIP(normalized); ip != nil && ip.To4() == nil {
 		return "::/0"
@@ -47,10 +37,6 @@ func isDefaultRoutePrefix(prefix string) bool {
 	default:
 		return false
 	}
-}
-
-func isBareIPQuery(normalized string) bool {
-	return !strings.Contains(normalized, "/") && net.ParseIP(normalized) != nil
 }
 
 func displayPrefix(normalized string) string {

@@ -67,21 +67,24 @@ func (r *bgpNeighborRequest) Validate() string {
 	if r.IPv6NeighborIP != "" && r.IPv6PeeringIP == "" {
 		return "ipv6_peering_ip is required when ipv6_neighbor_ip is set"
 	}
-	if r.PeeringIP != "" {
-		if net.ParseIP(r.PeeringIP) == nil {
-			return "invalid peering_ip"
+	for _, f := range []struct {
+		name string
+		addr *string
+		v6   bool
+	}{
+		{"peering_ip", &r.PeeringIP, false},
+		{"neighbor_ip", &r.NeighborIP, false},
+		{"ipv6_peering_ip", &r.IPv6PeeringIP, true},
+		{"ipv6_neighbor_ip", &r.IPv6NeighborIP, true},
+	} {
+		if *f.addr == "" {
+			continue
 		}
-		if net.ParseIP(r.NeighborIP) == nil {
-			return "invalid neighbor_ip"
+		ip := net.ParseIP(*f.addr)
+		if ip == nil || (ip.To4() == nil) != f.v6 {
+			return "invalid " + f.name
 		}
-	}
-	if r.IPv6PeeringIP != "" {
-		if net.ParseIP(r.IPv6PeeringIP) == nil {
-			return "invalid ipv6_peering_ip"
-		}
-		if net.ParseIP(r.IPv6NeighborIP) == nil {
-			return "invalid ipv6_neighbor_ip"
-		}
+		*f.addr = ip.String()
 	}
 	return ""
 }
@@ -203,6 +206,7 @@ func ListBGPNeighbors(db *sql.DB, bgpMgr *bgp.SessionManager, bgpCfg config.BGPC
 		for i, n := range neighbors {
 			if bgpCfg.LocalAS > 0 {
 				n.LocalAS = bgpCfg.LocalAS
+				n.PeerType = domain.PeerTypeFor(bgpCfg.LocalAS, n.RemoteAS)
 			}
 			prefixes := 0
 			if bgpMgr != nil && statuses[n.ID] == domain.BGPSessionEstablished {
@@ -274,6 +278,7 @@ func UpdateBGPNeighbor(db *sql.DB, bgpMgr *bgp.SessionManager, bgpCfg config.BGP
 		}
 		neighbor := bgpNeighborFromRequest(id, bgpCfg, &req)
 		r := repo.NewBGPNeighborRepo(db)
+		previous, _ := r.GetByID(c.Request.Context(), id)
 		updated, err := r.Update(c.Request.Context(), neighbor)
 		if err != nil {
 			slog.Error("failed to update bgp neighbor", "error", err)
@@ -281,6 +286,13 @@ func UpdateBGPNeighbor(db *sql.DB, bgpMgr *bgp.SessionManager, bgpCfg config.BGP
 			return
 		}
 		if err := syncBGPNeighbor(bgpMgr, "update", func() error { return bgpMgrUpdateNeighbor(bgpMgr, updated) }); err != nil {
+			if previous != nil {
+				// Put the working session back rather than leaving the neighbour down.
+				if _, rbErr := r.Update(c.Request.Context(), previous); rbErr != nil {
+					slog.Warn("failed to rollback bgp neighbor after session error", "id", id, "error", rbErr)
+				}
+				_ = syncBGPNeighbor(bgpMgr, "restore", func() error { return bgpMgrUpdateNeighbor(bgpMgr, previous) })
+			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": sanitizeError(err)})
 			return
 		}

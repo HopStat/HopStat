@@ -210,6 +210,9 @@ func clientLitIsProtected(lit *ast.CompositeLit) bool {
 		case "CheckRedirect":
 			return true
 		case "Transport":
+			if id, ok := kv.Value.(*ast.Ident); ok && id.Name == "sharedAgentTransport" {
+				return true
+			}
 			if call, ok := kv.Value.(*ast.CallExpr); ok {
 				if fn, ok := call.Fun.(*ast.Ident); ok && fn.Name == "agentTransport" {
 					return true

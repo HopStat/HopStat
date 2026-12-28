@@ -32,7 +32,7 @@ export function shouldShowBgpAsPathMap(
 
 export function extractASPathFromLines(lines: string[]): number[] {
   for (const line of lines) {
-    const m = line.match(/AS_PATH:\s*(\[[^\]]+\]|\d+(?:\s+\d+)*)/i)
+    const m = line.match(/AS_PATH:\s*([\d\s[\],]+)/i)
     if (!m) continue
     const nums = m[1].match(/\d+/g)
     if (nums?.length) return nums.map(Number)
@@ -171,6 +171,11 @@ function pickNumber(lineVal?: number, serverVal?: number): number | undefined {
 }
 
 export function mergePingResult(fromLines: PingResult, fromServer?: PingResult | null): PingResult {
+  // The server always sends every field, so zeros across the board mean it parsed nothing.
+  if (fromServer && !fromServer.packets_sent && !fromServer.packets_recv && !fromServer.packet_loss &&
+      (fromLines.packets_sent || fromLines.packets_recv)) {
+    return { ...fromLines, raw: fromServer.raw || fromLines.raw }
+  }
   return {
     raw: fromServer?.raw || fromLines.raw,
     packets_sent: pickNumber(fromLines.packets_sent, fromServer?.packets_sent),

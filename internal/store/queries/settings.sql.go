@@ -38,11 +38,17 @@ func (q *Queries) SetSetting(key, value string) error {
 	return err
 }
 
+// SetSettings writes every key in one transaction, so related settings change together.
 func (q *Queries) SetSettings(m map[string]string) error {
+	tx, err := q.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for k, v := range m {
-		if _, err := q.db.Exec("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?", k, v, v); err != nil {
+		if _, err := tx.Exec("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?", k, v, v); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }

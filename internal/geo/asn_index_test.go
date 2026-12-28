@@ -21,11 +21,7 @@ func TestLoadASNIndexFromBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	countryByGeoname, err := loadCountryByGeoname(locPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	idx, err := loadASNIndexFromBlocks(blocksPath, countryByGeoname)
+	idx, err := loadASNIndexFromBlocks(blocksPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,8 +32,8 @@ func TestLoadASNIndexFromBlocks(t *testing.T) {
 	if info.OrgName != "CLOUDFLARENET" {
 		t.Errorf("org: got %q", info.OrgName)
 	}
-	if info.CountryCode != "US" {
-		t.Errorf("country: got %q, want US", info.CountryCode)
+	if info.CountryCode != "" {
+		t.Errorf("country: got %q, want none from geoname columns", info.CountryCode)
 	}
 }
 

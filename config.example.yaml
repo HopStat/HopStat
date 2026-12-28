@@ -43,6 +43,7 @@ bgp:
   listen_port: 11790
   router_id: ""
   local_as: 0
+  # Addresses the BGP speaker listens on. Empty means all interfaces (0.0.0.0, plus :: when IPv6 is available).
   listen_addresses: []
   # Negotiate BGP ADD-PATH receive to learn multiple paths per prefix from peers.
   add_path_receive: true

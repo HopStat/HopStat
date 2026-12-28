@@ -14,13 +14,14 @@ const ERROR_CODE_KEYS: Record<string, string> = {
   NODE_UNAVAILABLE: 'error.node_unavailable',
   INTERNAL: 'error.internal',
   INTERNAL_ERROR: 'error.internal',
-  DRIVER_ERROR: 'error.internal',
+  DRIVER_ERROR: 'error.node_unavailable',
   UNAUTHORIZED: 'login.invalid',
 }
 
 const ERROR_MSG_KEYS: Record<string, string> = {
   'command not enabled for this node': 'error.command_disabled',
   'node not found': 'error.node_not_found',
+  'node is unavailable': 'error.node_unavailable',
   'invalid target': 'error.invalid_target',
   'dns resolution failed': 'error.dns_not_found',
   'command timed out': 'error.timeout',
@@ -55,7 +56,7 @@ export function translateQueryError(
   return t('query.failed')
 }
 
-const BGP_NO_ROUTES_RE = /^no matching BGP routes for (.+)$/i
+const BGP_NO_ROUTES_RE = /^(?:no matching BGP routes for|no BGP data for) (.+)$/i
 
 export function translateBgpRawMessage(t: TranslateFn, raw: string): string {
   return raw

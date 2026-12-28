@@ -6,12 +6,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/HopStat/HopStat/internal/domain"
 	"github.com/HopStat/HopStat/internal/quickqueries"
 	"github.com/HopStat/HopStat/internal/store/queries"
+	targetpkg "github.com/HopStat/HopStat/internal/target"
 	"github.com/gin-gonic/gin"
 )
 
@@ -31,26 +33,26 @@ var validQuickQueryCommands = map[string]bool{
 	string(domain.CmdBGPRoute):   true,
 }
 
+var hostnameRe = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$`)
+
+// validQuickQueryTarget accepts what a query itself would accept. Hostnames are checked
+// for shape only, so saving one does not depend on DNS being reachable right now.
 func validQuickQueryTarget(command, target string) bool {
 	target = strings.TrimSpace(target)
-	if target == "" {
+	if target == "" || len(target) > 253 || !validQuickQueryCommands[command] {
 		return false
 	}
-	switch command {
-	case string(domain.CmdPing), string(domain.CmdTraceroute):
-		return net.ParseIP(target) != nil
-	case string(domain.CmdBGPRoute):
-		if net.ParseIP(target) != nil {
-			return true
-		}
-		if strings.Contains(target, "/") {
-			_, _, err := net.ParseCIDR(target)
-			return err == nil
-		}
-		return false
-	default:
-		return false
+	if ip := net.ParseIP(target); ip != nil {
+		return !targetpkg.IsBlockedIP(ip)
 	}
+	if strings.Contains(target, "/") {
+		if command != string(domain.CmdBGPRoute) {
+			return false
+		}
+		_, err := targetpkg.NormalizeBGPLookup(context.Background(), target)
+		return err == nil
+	}
+	return hostnameRe.MatchString(target)
 }
 
 func ListPublicQuickQueries() gin.HandlerFunc {

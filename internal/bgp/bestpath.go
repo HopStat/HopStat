@@ -1,6 +1,7 @@
 package bgp
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"strconv"
@@ -95,7 +96,7 @@ func addressKey(addr string) string {
 	if v4 := ip.To4(); v4 != nil {
 		return fmt.Sprintf("4:%03d.%03d.%03d.%03d", v4[0], v4[1], v4[2], v4[3])
 	}
-	return "6:" + ip.String()
+	return "6:" + hex.EncodeToString(ip.To16())
 }
 
 func originRank(origin string) int {

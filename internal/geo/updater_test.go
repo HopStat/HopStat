@@ -187,7 +187,7 @@ func TestCSVEditionSidecars(t *testing.T) {
 		t.Fatalf("asn csv edition=%q files=%v", edition, files)
 	}
 	edition, files = csvEditionSidecars("GeoLite2-City")
-	if edition != "GeoLite2-City-CSV" || len(files) != 1 || files[0] != cityLocationsName {
+	if edition != "" || len(files) != 0 {
 		t.Fatalf("city csv edition=%q files=%v", edition, files)
 	}
 }

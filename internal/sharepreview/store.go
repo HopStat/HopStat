@@ -48,9 +48,12 @@ func (s *Store) Save(ctx context.Context, nodeID int64, target string, snap *Sna
 	if s == nil || s.db == nil || snap == nil {
 		return nil
 	}
-	// A struct of plain fields cannot fail to marshal.
-	payload, _ := json.Marshal(snap)
-	_, err := s.db.ExecContext(ctx, `
+	// Marshalling fails on NaN or infinite measurements.
+	payload, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO share_snapshots (node_id, command, target, snapshot, updated_at)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (node_id, command, target)

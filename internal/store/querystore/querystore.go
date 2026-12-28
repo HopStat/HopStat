@@ -14,20 +14,28 @@ type entry struct {
 	linesMu        sync.Mutex
 	notify         chan struct{}
 	createdAt      time.Time
+	completedAt    time.Time
 }
+
+// maxQueryTimeout is the longest query timeout settings allow.
+const maxQueryTimeout = 600 * time.Second
 
 type Store struct {
 	mu      sync.RWMutex
 	results map[string]*entry
 	expiry  time.Duration
-	stopCh  chan struct{}
+	// runningExpiry bounds how long an unfinished query is kept if it never completes.
+	runningExpiry time.Duration
+	stopCh        chan struct{}
+	stopOnce      sync.Once
 }
 
 func New() *Store {
 	s := &Store{
-		results: make(map[string]*entry),
-		expiry:  5 * time.Minute,
-		stopCh:  make(chan struct{}),
+		results:       make(map[string]*entry),
+		expiry:        5 * time.Minute,
+		runningExpiry: maxQueryTimeout + 5*time.Minute,
+		stopCh:        make(chan struct{}),
 	}
 	// Interval read here rather than on the background goroutine: it is a package-level
 	// test seam, and reading it there races with any test that swaps it.
@@ -238,11 +246,18 @@ func (s *Store) Set(id string, result *domain.QueryResult) {
 		cp := *result
 		stored = &cp
 	}
+	now := time.Now()
 	s.mu.Lock()
-	if e, ok := s.results[id]; ok {
-		e.result = stored
-	} else {
-		s.results[id] = &entry{result: stored, notify: make(chan struct{}, 1), createdAt: time.Now()}
+	e, ok := s.results[id]
+	if !ok {
+		e = &entry{notify: make(chan struct{}, 1), createdAt: now}
+		s.results[id] = e
+	}
+	e.result = stored
+	if stored != nil && (stored.Status == domain.StatusRunning || stored.Status == domain.StatusPending) {
+		e.completedAt = time.Time{}
+	} else if e.completedAt.IsZero() {
+		e.completedAt = now
 	}
 	s.mu.Unlock()
 	s.signal(id)
@@ -277,7 +292,16 @@ func (s *Store) Delete(id string) {
 }
 
 func (s *Store) Stop() {
-	close(s.stopCh)
+	s.stopOnce.Do(func() { close(s.stopCh) })
+}
+
+// expired reports whether e has outlived its retention. Finished queries expire relative
+// to completion; unfinished ones are kept for the maximum query timeout plus a margin.
+func (s *Store) expired(e *entry, now time.Time) bool {
+	if e.completedAt.IsZero() {
+		return now.Sub(e.createdAt) > s.runningExpiry
+	}
+	return now.Sub(e.completedAt) > s.expiry
 }
 
 var cleanupTickInterval = time.Minute
@@ -293,7 +317,7 @@ func (s *Store) cleanup(interval time.Duration) {
 			s.mu.Lock()
 			now := time.Now()
 			for id, e := range s.results {
-				if now.Sub(e.createdAt) > s.expiry {
+				if s.expired(e, now) {
 					delete(s.results, id)
 				}
 			}

@@ -3,7 +3,6 @@ package geo
 import (
 	"context"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,35 +11,17 @@ import (
 	"github.com/HopStat/HopStat/internal/domain"
 )
 
-func TestLoadCountryByGeonameRowBranches(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, cityLocationsName)
-	_ = os.WriteFile(path, []byte(`geoname_id,locale_code,country_iso_code
-1,en,US
-2,en,USA
-bad,en,DE
-3,en,X
-`), 0644)
-	m, err := loadCountryByGeoname(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m[1] != "US" || len(m) != 1 {
-		t.Fatalf("m=%v", m)
-	}
-}
-
 func TestLoadASNIndexFromBlocksWithCountry(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, asnBlocksIPv4Name)
 	_ = os.WriteFile(path, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
 1.2.3.0/24,,1,,0,0,99,Org
 `), 0644)
-	idx, err := loadASNIndexFromBlocks(path, map[int64]string{1: "US"})
+	idx, err := loadASNIndexFromBlocks(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if idx[99].CountryCode != "US" {
+	if idx[99].CountryCode != "" {
 		t.Fatalf("idx=%+v", idx[99])
 	}
 }
@@ -92,6 +73,7 @@ func TestLookupCityErrors(t *testing.T) {
 }
 
 func TestResolveASNAndStoreResolveBranches(t *testing.T) {
+	stubASNLookup(t)
 	g := New(testASNPath(t), "")
 	info, err := g.ResolveASN(context.Background(), "1.128.0.1")
 	if err != nil || info == nil {
@@ -121,7 +103,7 @@ func TestBuildASNNetworkBlocksIPv4Only(t *testing.T) {
 }
 
 func TestLoadASNNetworkBlocksMissingFile(t *testing.T) {
-	if _, err := loadASNNetworkBlocks(filepath.Join(t.TempDir(), "missing.csv"), nil); err == nil {
+	if _, err := loadASNNetworkBlocks(filepath.Join(t.TempDir(), "missing.csv")); err == nil {
 		t.Fatal("expected missing file error")
 	}
 }
@@ -144,14 +126,6 @@ func TestLookupIPChosenSourceDNS(t *testing.T) {
 	// at all rather than a nil dereference further up.
 	if report == nil {
 		t.Fatal("expected a report even when no source resolves the address")
-	}
-}
-
-func TestApplyCityRecordEmptyCountry(t *testing.T) {
-	g := testGeoDB(t)
-	info := &domain.ASInfo{ASN: 1}
-	if applyCityRecord(g.cityDB, net.ParseIP("127.0.0.1"), info) {
-		t.Fatal("expected false for loopback without country")
 	}
 }
 

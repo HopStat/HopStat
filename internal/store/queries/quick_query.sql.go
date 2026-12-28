@@ -131,6 +131,16 @@ func (q *Queries) DeleteQuickQuery(ctx context.Context, id int64) error {
 	return err
 }
 
+// ClearQuickQueryNode detaches every quick query bound to the given node.
+func (q *Queries) ClearQuickQueryNode(ctx context.Context, nodeID int64) error {
+	_, err := q.db.ExecContext(ctx, `
+		UPDATE quick_queries
+		SET node_id = NULL, updated_at = CURRENT_TIMESTAMP
+		WHERE node_id = ?
+	`, nodeID)
+	return err
+}
+
 func (q *Queries) ToggleQuickQuery(ctx context.Context, id int64) error {
 	_, err := q.db.ExecContext(ctx, `
 		UPDATE quick_queries

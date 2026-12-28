@@ -41,11 +41,11 @@ func TestStoreResolveNilAndHit(t *testing.T) {
 
 func TestResolveDNSBranches(t *testing.T) {
 	g := New("", "")
-	info, err := g.resolveDNS(context.Background(), net.ParseIP("::1"), "::1")
+	info, err := g.resolveDNS(context.Background(), net.ParseIP("::1"))
 	if err != nil || info == nil {
 		t.Fatalf("ipv6 resolve = %+v err=%v", info, err)
 	}
-	info, err = g.resolveDNS(context.Background(), net.ParseIP("1.2.3.4"), "bad")
+	info, err = g.resolveDNS(context.Background(), nil)
 	if err != nil || info == nil {
 		t.Fatalf("bad ip resolve = %+v err=%v", info, err)
 	}
@@ -72,24 +72,13 @@ func TestLookupLongestASNBlockNetwork(t *testing.T) {
 	_ = os.WriteFile(blocksPath, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
 10.0.0.0/8,,,,0,0,1,Test
 `), 0644)
-	blocks, err := loadASNNetworkBlocks(blocksPath, nil)
+	blocks, err := loadASNNetworkBlocks(blocksPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	info, network, ok := lookupLongestASNBlockNetwork(blocks, net.ParseIP("10.1.2.3"))
 	if !ok || network == "" || info.ASN != 1 {
 		t.Fatalf("info=%+v network=%q ok=%v", info, network, ok)
-	}
-}
-
-func TestLoadCountryByGeonameErrors(t *testing.T) {
-	if _, err := loadCountryByGeoname(filepath.Join(t.TempDir(), "missing.csv")); err == nil {
-		t.Fatal("expected missing file error")
-	}
-	path := filepath.Join(t.TempDir(), cityLocationsName)
-	_ = os.WriteFile(path, []byte("bad,header\n"), 0644)
-	if _, err := loadCountryByGeoname(path); err == nil {
-		t.Fatal("expected missing columns error")
 	}
 }
 
@@ -124,7 +113,7 @@ func TestEnrichASInfoUsesIndex(t *testing.T) {
 	g := New("", "")
 	g.asnPath = filepath.Join(dir, "GeoLite2-ASN.mmdb")
 	g.reloadASNIndex()
-	info, enriched := g.enrichASInfo(net.ParseIP("1.2.3.4"), &domain.ASInfo{ASN: 99})
+	info, enriched := g.enrichASInfo(context.Background(), &domain.ASInfo{ASN: 99})
 	if info == nil || info.OrgName != "IndexedOrg" || !enriched {
 		t.Fatalf("info=%+v enriched=%v", info, enriched)
 	}
@@ -308,14 +297,8 @@ func TestDownloadMMDBEditionHTTPError(t *testing.T) {
 }
 
 func TestLookupMMDBFromRecordNil(t *testing.T) {
-	if _, ok := lookupMMDBFromRecord(nil, nil, net.ParseIP("1.1.1.1")); ok {
+	if _, ok := lookupMMDBFromRecord(nil); ok {
 		t.Fatal("expected false for nil record")
-	}
-}
-
-func TestApplyCityRecordNil(t *testing.T) {
-	if applyCityRecord(nil, net.ParseIP("1.1.1.1"), &domain.ASInfo{}) {
-		t.Fatal("expected false")
 	}
 }
 
@@ -361,13 +344,11 @@ func TestDownloadCSVSidecarsSuccess(t *testing.T) {
 		return orig.RoundTrip(req2)
 	})
 	defer func() { http.DefaultTransport = orig }()
-	var called bool
-	u.SetOnDownload(func(string, time.Time) { called = true })
 	if err := u.downloadCSVSidecars(context.Background(), "GeoLite2-ASN", dir); err != nil {
 		t.Fatal(err)
 	}
-	if !called {
-		t.Fatal("expected onDownload callback")
+	if editionSidecarsMissing("GeoLite2-ASN", dir) {
+		t.Fatal("expected csv sidecars to be written")
 	}
 }
 
@@ -431,7 +412,7 @@ func TestLoadASNIndexFromBlocksBadRows(t *testing.T) {
 bad-row
 1.2.3.0/24,,,,0,0,not-a-number,Org
 `), 0644)
-	idx, err := loadASNIndexFromBlocks(path, nil)
+	idx, err := loadASNIndexFromBlocks(path)
 	if err != nil {
 		t.Fatal(err)
 	}

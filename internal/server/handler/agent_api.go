@@ -56,8 +56,12 @@ func agentCapabilities(c *gin.Context) {
 		c.JSON(500, gin.H{"error": "internal error"})
 		return
 	}
-	cmds := make([]string, len(node.EnabledCmds))
-	for i, cmd := range node.EnabledCmds {
+	enabled := node.EnabledCmds
+	if len(enabled) == 0 {
+		enabled = domain.DefaultEnabledCmds()
+	}
+	cmds := make([]string, len(enabled))
+	for i, cmd := range enabled {
 		cmds[i] = string(cmd)
 	}
 	c.JSON(200, gin.H{"commands": cmds})
@@ -69,6 +73,10 @@ func agentLocalDriver(node *domain.Node, cfg *config.Config) (driver.NodeDriver,
 
 var newAgentDriver = func(node *domain.Node, cfg *config.Config) (driver.NodeDriver, error) {
 	return standalone.NewDriver(node, cfg)
+}
+
+var agentHasBGPNeighbors = func(mgr *bgp.SessionManager, nodeID int64) bool {
+	return mgr.HasNeighbors(nodeID)
 }
 
 var agentBuildBGPRouteFn = func(ctx context.Context, mgr *bgp.SessionManager, nodeID int64, prefix string) (*domain.BGPResult, error) {
@@ -179,7 +187,11 @@ func agentBGPRoute(cfg *config.Config, bgpMgr *bgp.SessionManager, geoDB *geo.Ge
 			return
 		}
 
-		if bgpMgr != nil && bgpMgr.IsReady() {
+		if !node.CanExecute(domain.CmdBGPRoute) {
+			c.JSON(403, gin.H{"error": domain.ErrCommandDisabled.Error(), "raw": ""})
+			return
+		}
+		if bgpMgr != nil && bgpMgr.IsReady() && agentHasBGPNeighbors(bgpMgr, node.ID) {
 			result, err := agentBuildBGPRouteFn(c.Request.Context(), bgpMgr, node.ID, req.Prefix)
 			if err != nil {
 				c.JSON(500, gin.H{"error": err.Error(), "raw": ""})
@@ -203,6 +215,7 @@ func agentBGPRoute(cfg *config.Config, bgpMgr *bgp.SessionManager, geoDB *geo.Ge
 			c.JSON(500, gin.H{"error": err.Error(), "raw": ""})
 			return
 		}
+		bgp.ApplyOriginASPathToRoutes(result.Routes, cfg.BGP.LocalAS)
 		c.JSON(200, result)
 	}
 }

@@ -772,18 +772,6 @@ func TestValidQuickQueryTarget_IPv6(t *testing.T) {
 	}
 }
 
-func TestAsPathEnrichmentReady_ZeroASN(t *testing.T) {
-	if !asPathEnrichmentReady(&domain.QueryResult{ASPath: []uint32{0, 15169}, ASPathEnriched: []domain.ASInfo{{ASN: 15169}}}) {
-		t.Fatal("expected ready when only zero asn missing")
-	}
-}
-
-func TestUniqueASNsInPath_Zero(t *testing.T) {
-	if n := uniqueASNsInPath([]uint32{0, 0}); n != 0 {
-		t.Fatalf("got %d", n)
-	}
-}
-
 func TestUploadLogo_SettingsPersistFailure(t *testing.T) {
 	db := setupDB(t)
 	uploadDir := t.TempDir()
@@ -917,23 +905,6 @@ func TestUpdateQuickQuery_WithNode(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
-}
-
-func TestWaitForASPathEnrichment_Notify(t *testing.T) {
-	queryID := "notify-aspath"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		ASPath:         []uint32{64512},
-		ASPathEnriched: []domain.ASInfo{},
-	})
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		queryStore.MergePartial(queryID, &domain.QueryResult{
-			ASPath:         []uint32{64512},
-			ASPathEnriched: []domain.ASInfo{{ASN: 64512, OrgName: "X"}},
-		})
-	}()
-	waitForASPathEnrichment(queryID, 500*time.Millisecond)
 }
 
 func TestAsSuffixForIP_ShortName(t *testing.T) {
@@ -1428,7 +1399,7 @@ func TestValidQuickQueryTarget_EdgeCases(t *testing.T) {
 	if validQuickQueryTarget("bgp_route", "not-valid") {
 		t.Fatal("invalid bgp target should fail")
 	}
-	if !validQuickQueryTarget("bgp_route", "10.0.0.0/8") {
+	if !validQuickQueryTarget("bgp_route", "8.8.8.0/24") {
 		t.Fatal("valid cidr should pass")
 	}
 }
@@ -1610,16 +1581,6 @@ func TestAsSuffixForIP_SanitizeControlChars(t *testing.T) {
 	if strings.Contains(suffix, "\n") {
 		t.Fatalf("suffix = %q", suffix)
 	}
-}
-
-func TestWaitForASPathEnrichment_DeadlineExit(t *testing.T) {
-	queryID := "deadline-exit"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		ASPath:         []uint32{64512, 15169},
-		ASPathEnriched: []domain.ASInfo{{ASN: 64512}},
-	})
-	waitForASPathEnrichment(queryID, 1*time.Millisecond)
 }
 
 func TestQuickQueriesRefreshFailure(t *testing.T) {
@@ -1830,6 +1791,9 @@ func TestAgentBGPRoute_BuildRouteError(t *testing.T) {
 		return nil, errors.New("build failed")
 	}
 	t.Cleanup(func() { agentBuildBGPRouteFn = prev })
+	prevHas := agentHasBGPNeighbors
+	agentHasBGPNeighbors = func(*bgp.SessionManager, int64) bool { return true }
+	t.Cleanup(func() { agentHasBGPNeighbors = prevHas })
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -1964,10 +1928,15 @@ func TestSubmitQuery_TracerouteStreamingPaths(t *testing.T) {
 	cfg := testConfig()
 	// Local ASN blocks so hop enrichment hits MaxMind CSV instead of live Cymru DNS.
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "GeoLite2-City-Locations-en.csv"), []byte(`geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union
+6252001,en,NA,North America,US,United States,0
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
 	blocksPath := filepath.Join(dir, "GeoLite2-ASN-Blocks-IPv4.csv")
 	if err := os.WriteFile(blocksPath, []byte(`network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,autonomous_system_number,autonomous_system_organization
-1.1.1.0/24,,,,0,0,13335,CLOUDFLARENET
-8.8.8.0/24,,,,0,0,15169,GOOGLE
+1.1.1.0/24,6252001,6252001,,0,0,13335,CLOUDFLARENET
+8.8.8.0/24,6252001,6252001,,0,0,15169,GOOGLE
 `), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2335,32 +2304,6 @@ func TestUpdateAccount_UniqueConstraintOnUpdate(t *testing.T) {
 	}
 }
 
-func TestWaitForASPathEnrichment_NotifyBranch(t *testing.T) {
-	queryID := "notify-branch"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		ASPath:         []uint32{64512, 15169},
-		ASPathEnriched: []domain.ASInfo{{ASN: 64512}},
-	})
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		queryStore.MergePartial(queryID, &domain.QueryResult{
-			ASPath:         []uint32{64512, 15169},
-			ASPathEnriched: []domain.ASInfo{{ASN: 64512}, {ASN: 15169}},
-		})
-	}()
-	waitForASPathEnrichment(queryID, 200*time.Millisecond)
-}
-
-func TestAsPathEnrichmentReady_NotEnough(t *testing.T) {
-	if asPathEnrichmentReady(&domain.QueryResult{
-		ASPath:         []uint32{64512, 15169},
-		ASPathEnriched: []domain.ASInfo{{ASN: 64512}},
-	}) {
-		t.Fatal("expected not ready")
-	}
-}
-
 func TestDistinctPublicIPs_EmptyIPSkipped(t *testing.T) {
 	if ips := distinctPublicIPs([]string{" 1 no-ip-here ", " 2 8.8.8.8 (8.8.8.8) ms "}); len(ips) != 1 {
 		t.Fatalf("ips = %v", ips)
@@ -2704,15 +2647,6 @@ func TestStreamResult_NotifyChannel(t *testing.T) {
 	}
 }
 
-func TestAsPathEnrichmentReady_EnoughEnriched(t *testing.T) {
-	if !asPathEnrichmentReady(&domain.QueryResult{
-		ASPath:         []uint32{64512, 15169},
-		ASPathEnriched: []domain.ASInfo{{ASN: 64512}, {ASN: 15169}},
-	}) {
-		t.Fatal("expected ready")
-	}
-}
-
 func TestValidQuickQueryTarget_BGPInvalidCIDR(t *testing.T) {
 	if validQuickQueryTarget("bgp_route", "10.0.0.0/99") {
 		t.Fatal("invalid cidr should fail")
@@ -2851,21 +2785,6 @@ func TestUpdateCommunityRule_RefreshWarningOnUpdate(t *testing.T) {
 	UpdateCommunityRule(db)(c)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d", w.Code)
-	}
-}
-
-func TestWaitForASPathEnrichment_ZeroWait(t *testing.T) {
-	queryID := "zero-wait"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		ASPath: []uint32{64512}, ASPathEnriched: []domain.ASInfo{},
-	})
-	waitForASPathEnrichment(queryID, 0)
-}
-
-func TestAsPathEnrichmentReady_AllZeroASNs(t *testing.T) {
-	if !asPathEnrichmentReady(&domain.QueryResult{ASPath: []uint32{0, 0, 0}}) {
-		t.Fatal("zero ASNs should be ready")
 	}
 }
 
@@ -3010,18 +2929,6 @@ func TestUploadLogo_WebPExtension(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "logo.webp")); err != nil {
 		t.Fatalf("webp file missing: %v", err)
 	}
-}
-
-func TestWaitForASPathEnrichment_WaitZeroBranch(t *testing.T) {
-	queryID := "wait-zero-branch"
-	queryStore.SetRunning(queryID)
-	queryStore.MergePartial(queryID, &domain.QueryResult{
-		ASPath: []uint32{64512}, ASPathEnriched: []domain.ASInfo{},
-	})
-	prev := asPathEnrichmentTimeUntilFn
-	asPathEnrichmentTimeUntilFn = func(time.Time) time.Duration { return 0 }
-	t.Cleanup(func() { asPathEnrichmentTimeUntilFn = prev })
-	waitForASPathEnrichment(queryID, time.Second)
 }
 
 type stubGeoErr struct {

@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { PageHeader } from '@/components/ui/page-header'
 import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
+import { copyToClipboard } from '@/lib/clipboard'
 import { useI18n } from '@/contexts/i18n-context'
 import type { Node } from '@/types/domain'
 
@@ -23,6 +24,11 @@ function normalizeEnabledCmds(cmds: string[]): string[] {
     seen.add(cmd)
     return true
   })
+}
+
+function nodeCommands(node: Node): string[] {
+  // An empty list means every supported command on the server.
+  return node.enabled_cmds?.length ? normalizeEnabledCmds(node.enabled_cmds) : [...SUPPORTED_NODE_CMDS]
 }
 
 export function NodesPage() {
@@ -62,7 +68,7 @@ export function NodesPage() {
   function openEdit(node: Node) {
     setEditNode(node)
     setTokenCopied(false)
-    setForm({ name: node.name, description: node.description, type: node.type, city: node.city || '', country: node.country || '', lat: node.lat != null ? String(node.lat) : '', lon: node.lon != null ? String(node.lon) : '', agent_url: node.agent_url, agent_token: node.agent_token || '', active: node.active, enabled_cmds: normalizeEnabledCmds(node.enabled_cmds ?? ['ping', 'traceroute', 'bgp_route']) })
+    setForm({ name: node.name, description: node.description, type: node.type, city: node.city || '', country: node.country || '', lat: node.lat != null ? String(node.lat) : '', lon: node.lon != null ? String(node.lon) : '', agent_url: node.agent_url, agent_token: node.agent_token || '', active: node.active, enabled_cmds: nodeCommands(node) })
     setDialogOpen(true)
   }
 
@@ -72,8 +78,8 @@ export function NodesPage() {
       const body: Record<string, unknown> = { name: form.name, description: form.description, type: form.type, city: form.city, country: form.country, agent_url: form.agent_url, agent_token: form.agent_token, active: form.active, enabled_cmds: normalizeEnabledCmds(form.enabled_cmds) }
       const lat = parseFloat(form.lat)
       const lon = parseFloat(form.lon)
-      if (!isNaN(lat)) body.lat = lat
-      if (!isNaN(lon)) body.lon = lon
+      body.lat = isNaN(lat) ? null : lat
+      body.lon = isNaN(lon) ? null : lon
       if (editNode) await api.put(`/admin/nodes/${editNode.id}`, body)
       else await api.post('/admin/nodes', body)
       setDialogOpen(false)
@@ -99,11 +105,10 @@ export function NodesPage() {
   async function handleGenerateToken() {
     const token = generateAgentToken()
     setForm(f => ({ ...f, agent_token: token }))
-    try {
-      await navigator.clipboard.writeText(token)
+    if (await copyToClipboard(token)) {
       setTokenCopied(true)
       setTimeout(() => setTokenCopied(false), 2000)
-    } catch {
+    } else {
       setTokenCopied(false)
     }
   }
@@ -149,7 +154,7 @@ export function NodesPage() {
               <TableCell className="hidden md:table-cell"><div className="text-sm">{n.city}{n.country ? ", " + n.country : ""}</div></TableCell>
               <TableCell><Badge variant="outline">{n.type}</Badge></TableCell>
               <TableCell><Badge variant={n.active ? 'success' : 'destructive'}>{n.active ? t('admin.active') : t('admin.inactive')}</Badge></TableCell>
-              <TableCell className="hidden md:table-cell"><div className="flex gap-1 flex-wrap justify-center">{normalizeEnabledCmds(n.enabled_cmds ?? []).map(c => <Badge key={c} variant="secondary" className="text-xs">{c}</Badge>)}</div></TableCell>
+              <TableCell className="hidden md:table-cell"><div className="flex gap-1 flex-wrap justify-center">{nodeCommands(n).map(c => <Badge key={c} variant="secondary" className="text-xs">{c}</Badge>)}</div></TableCell>
               <TableCell>
                 <div className="inline-flex items-center justify-center gap-1">
                   <Button variant="ghost" size="icon" onClick={() => handleTest(n.id)}><Zap className="w-4 h-4" /></Button>
@@ -260,7 +265,7 @@ export function NodesPage() {
               </div>
             </div>
           </div>
-          <DialogFooter><Button onClick={handleSave} disabled={saving}>{t('admin.save')}</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave} disabled={saving || form.enabled_cmds.length === 0}>{t('admin.save')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

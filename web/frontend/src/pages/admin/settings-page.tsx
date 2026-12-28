@@ -192,11 +192,22 @@ export function SettingsPage() {
 
   const handleSave = async () => {
     try {
-      await api.put('/admin/settings', settings)
+      const payload = {
+        ...settings,
+        ping_count: String(clampSetting(settings.ping_count, 1, 20, 5)),
+        max_hops: String(clampSetting(settings.max_hops, 1, 64, 30)),
+        traceroute_max_timeouts: String(clampSetting(settings.traceroute_max_timeouts, 1, 20, 5)),
+        query_timeout_sec: String(clampSetting(settings.query_timeout_sec, 1, 600, 30)),
+        traceroute_timeout_sec: String(clampSetting(settings.traceroute_timeout_sec, 1, 600, 60)),
+      }
+      await api.put('/admin/settings', payload)
+      setSettings(payload)
       reloadSiteSettings()
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
-    } catch { /* ignore */ }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Save failed')
+    }
   }
 
   const handleAccountSave = async () => {
@@ -243,7 +254,9 @@ export function SettingsPage() {
         setSettings(s => ({ ...s, logo_path: json.data.logo_path }))
         reloadSiteSettings()
       }
-    } catch { /* ignore */ }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Upload failed')
+    }
     setUploading(false)
     if (fileRef.current) fileRef.current.value = ''
   }
@@ -269,7 +282,7 @@ export function SettingsPage() {
   ]
 
   const tracerouteMaxTimeouts = clampSetting(settings.traceroute_max_timeouts, 1, 20, 5)
-  const pingCount = clampSetting(settings.ping_count, 1, 50, 5)
+  const pingCount = clampSetting(settings.ping_count, 1, 20, 5)
   const maxHops = clampSetting(settings.max_hops, 1, 64, 30)
   const queryTimeoutSec = clampSetting(settings.query_timeout_sec, 1, 600, 30)
   const tracerouteTimeoutSec = clampSetting(settings.traceroute_timeout_sec, 1, 600, 60)
@@ -374,7 +387,7 @@ export function SettingsPage() {
               label={t('admin.ping_count')}
               hint={t('admin.ping_count_hint')}
               min={1}
-              max={50}
+              max={20}
               value={pingCount}
               onChange={v => setSettings(s => ({ ...s, ping_count: String(v) }))}
               fillColor={headerColor}

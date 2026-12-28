@@ -43,10 +43,8 @@ var (
 	stubAgentURL string
 	// Requests the fake agent received, so tests can assert the server actually reached it.
 	agentHits = make(chan string, 64)
-	// The real agent (internal/agent/agent.go) registers no /stream routes, so production
-	// lg_node queries always 404 and fall back to the blocking endpoint. The stub mirrors
-	// that by default; a test flips this on to pin the behaviour we would get if the agent
-	// ever grew the streaming endpoints the driver already asks for.
+	// Off by default to mirror older agents without /stream routes; a test flips this on
+	// to exercise the streaming endpoints the current agent serves.
 	stubStreaming atomic.Bool
 	// Flipped on to make the stub agent fail, so the harness can assert the server turns an
 	// agent failure into a clean, credential-free error.
@@ -173,8 +171,7 @@ func randomHex(n int) string {
 }
 
 func writeConfig(path, dbPath string, port, bgpPort int) error {
-	// Written rather than auto-generated so the port and database path are exact. Viper's
-	// AutomaticEnv does not reliably reach Unmarshal, so LG_SERVER_PORT is not dependable.
+	// Written rather than auto-generated so the port and database path are exact.
 	cfg := fmt.Sprintf(`server:
   host: "127.0.0.1"
   port: %d

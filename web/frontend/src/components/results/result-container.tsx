@@ -99,11 +99,13 @@ export function ResultContainer({ queryId, command, historyContext, shareUrl, on
     )
   }
 
-  const isRunning = !result || result.status === 'pending' || result.status === 'running'
+  const isRunning = !error && (!result || result.status === 'pending' || result.status === 'running')
   const isError = result?.status === 'error'
 
   const hasBgpRoutes = Boolean(bgpParsed?.routes?.length)
-  const showNetworkMap = shouldShowBgpAsPathMap(command, mapAsPath, {
+  const hasNodePaths = command === 'bgp_route' &&
+    Boolean(result?.as_path_nodes?.some(entry => !entry.no_route && entry.as_path?.length))
+  const showNetworkMap = hasNodePaths || shouldShowBgpAsPathMap(command, mapAsPath, {
     hasBgpRoutes,
     hasServerAsPath: asPathFromResult.length > 0,
   })
@@ -128,13 +130,15 @@ export function ResultContainer({ queryId, command, historyContext, shareUrl, on
   const terminalRunning = isRunning && !commandOutputComplete
   const errorMessage = isError && result
     ? translateQueryError(t, result.error_code, result.error_msg)
-    : null
+    : error
+      ? translateQueryError(t, undefined, error)
+      : null
 
   // Without a per-node map — a node answering from its own router, or a target only GeoIP
   // could place — fall back to the single path the result already carries.
   const mapPrefix = result?.as_path_prefix?.trim() || selectedRoute?.prefix?.trim() || ''
-  const mapEntries: NodeASPath[] | undefined = result?.as_path_nodes?.length
-    ? result.as_path_nodes
+  const mapEntries: NodeASPath[] | undefined = hasNodePaths
+    ? result?.as_path_nodes
     : historyContext && mapAsPath.length > 0
       ? [{
           node_id: historyContext.nodeId,

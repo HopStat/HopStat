@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Check, Link2, Server } from 'lucide-react'
 import { useI18n } from '@/contexts/i18n-context'
+import { copyToClipboard } from '@/lib/clipboard'
 
 interface Props {
   command: string
@@ -17,11 +18,7 @@ export function ResultShareBar({ command, target, nodeName, shareUrl }: Props) {
   const [copied, setCopied] = useState<'link' | null>(null)
 
   async function copy(kind: 'link', text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
-    } catch {
-      return
-    }
+    if (!(await copyToClipboard(text))) return
     setCopied(kind)
     setTimeout(() => setCopied(current => (current === kind ? null : current)), 2000)
   }

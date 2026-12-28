@@ -16,25 +16,6 @@ import (
 	"github.com/HopStat/HopStat/internal/domain"
 )
 
-func TestResolveLocalAgentURLLocalRewrite(t *testing.T) {
-	old := interfaceAddrs
-	interfaceAddrs = func() ([]net.Addr, error) {
-		return []net.Addr{&net.IPNet{IP: net.ParseIP("192.168.50.1"), Mask: net.CIDRMask(32, 32)}}, nil
-	}
-	t.Cleanup(func() { interfaceAddrs = old })
-
-	got := resolveLocalAgentURL("http://192.168.50.1:8080/path")
-	if !strings.Contains(got, "127.0.0.1:8080") {
-		t.Fatalf("got = %q", got)
-	}
-	if got := resolveLocalAgentURL("https://192.168.50.1/path"); !strings.Contains(got, "127.0.0.1:443") {
-		t.Fatalf("got = %q", got)
-	}
-	if got := resolveLocalAgentURL("http://127.0.0.1:8080"); got != "http://127.0.0.1:8080" {
-		t.Fatalf("got = %q", got)
-	}
-}
-
 func TestIsLocalHostBranches(t *testing.T) {
 	if !isLocalHost("127.0.0.1") {
 		t.Fatal("expected loopback")
@@ -173,13 +154,6 @@ type mockAddr struct{}
 func (mockAddr) Network() string { return "mock" }
 func (mockAddr) String() string  { return "192.168.1.1" }
 
-func TestResolveLocalAgentURLExternal(t *testing.T) {
-	got := resolveLocalAgentURL("http://example.com:8080/x")
-	if got != "http://example.com:8080/x" {
-		t.Fatalf("got=%q", got)
-	}
-}
-
 func TestDriverDoAgentRequestMarshalError(t *testing.T) {
 	old := jsonMarshal
 	jsonMarshal = func(v interface{}) ([]byte, error) { return nil, errors.New("marshal failed") }
@@ -211,13 +185,6 @@ func TestDriverDoAgentRequestNewRequestError(t *testing.T) {
 	_, err := drv.BGPRoute(context.Background(), "10.0.0.0/24")
 	if err == nil {
 		t.Fatal("expected new request error")
-	}
-}
-
-func TestResolveLocalAgentURLBracketedIPv6(t *testing.T) {
-	got := resolveLocalAgentURL("http://[::1]:8080/health")
-	if got != "http://[::1]:8080/health" {
-		t.Fatalf("got=%q", got)
 	}
 }
 
@@ -312,18 +279,5 @@ func TestDriverStreamInvalidOutputJSON(t *testing.T) {
 	result, err := drv.Ping(ctx, "8.8.8.8", 1)
 	if err != nil || result.PacketsRecv != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
-	}
-}
-
-func TestResolveLocalAgentURLDefaultHTTPPort(t *testing.T) {
-	old := interfaceAddrs
-	interfaceAddrs = func() ([]net.Addr, error) {
-		return []net.Addr{&net.IPNet{IP: net.ParseIP("192.168.50.1"), Mask: net.CIDRMask(32, 32)}}, nil
-	}
-	t.Cleanup(func() { interfaceAddrs = old })
-
-	got := resolveLocalAgentURL("http://192.168.50.1/path")
-	if !strings.Contains(got, "127.0.0.1:80") {
-		t.Fatalf("got = %q", got)
 	}
 }

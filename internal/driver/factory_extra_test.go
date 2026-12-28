@@ -12,3 +12,9 @@ func TestNewDriverUnknownType(t *testing.T) {
 		t.Fatal("expected error for unknown node type")
 	}
 }
+
+func TestNewDriverNilNode(t *testing.T) {
+	if _, err := NewDriver(nil, nil); err == nil {
+		t.Fatal("expected error for nil node")
+	}
+}

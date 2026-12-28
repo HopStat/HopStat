@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 
 	"github.com/HopStat/HopStat/internal/domain"
@@ -19,15 +20,16 @@ func NewNodeRepo(db *sql.DB, credentialKey string) domain.NodeRepository {
 	return &nodeRepo{q: queries.New(db), credentialKey: credentialKey}
 }
 
-func (r *nodeRepo) encryptToken(token string) string {
+// encryptToken fails rather than falling back to storing the token in plaintext.
+func (r *nodeRepo) encryptToken(token string) (string, error) {
 	if token == "" || r.credentialKey == "" {
-		return token
+		return token, nil
 	}
 	enc, err := Encrypt(token, r.credentialKey)
 	if err != nil {
-		return token
+		return "", fmt.Errorf("encrypt agent token: %w", err)
 	}
-	return enc
+	return enc, nil
 }
 
 func (r *nodeRepo) decryptToken(token string) string {
@@ -85,21 +87,30 @@ func (r *nodeRepo) GetByID(ctx context.Context, id int64) (*domain.Node, error) 
 func (r *nodeRepo) Create(ctx context.Context, node *domain.Node) (*domain.Node, error) {
 	node.EnabledCmds = domain.NormalizeEnabledCmds(node.EnabledCmds)
 	enabledCmds, _ := json.Marshal(node.EnabledCmds)
+	token, err := r.encryptToken(node.AgentToken)
+	if err != nil {
+		return nil, err
+	}
 	created, err := r.q.CreateNode(ctx, &queries.Node{
-		Name:        node.Name,
-		Description: node.Description,
-		Type:        string(node.Type),
-		City:        node.City,
-		Country:     node.Country,
-		Lat:         nullFloat64(node.Lat),
-		Active:      boolToInt(node.Active),
-		IsDefault:   boolToInt(node.IsDefault),
-		EnabledCmds: string(enabledCmds),
-		AgentURL:    node.AgentURL,
-		AgentToken:  r.encryptToken(node.AgentToken),
+		Name:         node.Name,
+		Description:  node.Description,
+		Type:         string(node.Type),
+		City:         node.City,
+		Country:      node.Country,
+		Lat:          nullFloat64(node.Lat),
+		Lon:          nullFloat64(node.Lon),
+		CredentialID: nullInt64(node.CredentialID),
+		Active:       boolToInt(node.Active),
+		IsDefault:    boolToInt(node.IsDefault),
+		EnabledCmds:  string(enabledCmds),
+		AgentURL:     node.AgentURL,
+		AgentToken:   token,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if created == nil {
+		return nil, domain.ErrNodeNotFound
 	}
 	if node.IsDefault {
 		if err := r.q.SetDefaultNode(ctx, created.ID); err != nil {
@@ -120,23 +131,31 @@ func (r *nodeRepo) Create(ctx context.Context, node *domain.Node) (*domain.Node,
 func (r *nodeRepo) Update(ctx context.Context, node *domain.Node) (*domain.Node, error) {
 	node.EnabledCmds = domain.NormalizeEnabledCmds(node.EnabledCmds)
 	enabledCmds, _ := json.Marshal(node.EnabledCmds)
+	token, err := r.encryptToken(node.AgentToken)
+	if err != nil {
+		return nil, err
+	}
 	updated, err := r.q.UpdateNode(ctx, &queries.Node{
-		ID:          node.ID,
-		Name:        node.Name,
-		Description: node.Description,
-		Type:        string(node.Type),
-		City:        node.City,
-		Country:     node.Country,
-		Lat:         nullFloat64(node.Lat),
-		Lon:         nullFloat64(node.Lon),
-		Active:      boolToInt(node.Active),
-		IsDefault:   boolToInt(node.IsDefault),
-		EnabledCmds: string(enabledCmds),
-		AgentURL:    node.AgentURL,
-		AgentToken:  r.encryptToken(node.AgentToken),
+		ID:           node.ID,
+		Name:         node.Name,
+		Description:  node.Description,
+		Type:         string(node.Type),
+		City:         node.City,
+		Country:      node.Country,
+		Lat:          nullFloat64(node.Lat),
+		Lon:          nullFloat64(node.Lon),
+		Active:       boolToInt(node.Active),
+		IsDefault:    boolToInt(node.IsDefault),
+		EnabledCmds:  string(enabledCmds),
+		AgentURL:     node.AgentURL,
+		CredentialID: nullInt64(node.CredentialID),
+		AgentToken:   token,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if updated == nil {
+		return nil, domain.ErrNodeNotFound
 	}
 	n := mapNode(updated)
 	n.AgentToken = r.decryptToken(n.AgentToken)
@@ -186,6 +205,9 @@ func (r *nodeRepo) UpdateEnabledCmds(ctx context.Context, id int64, cmds []domai
 	node, err := r.q.GetNodeByID(ctx, id)
 	if err != nil {
 		return err
+	}
+	if node == nil {
+		return domain.ErrNodeNotFound
 	}
 	// AgentToken is already encrypted in the DB; pass it through unchanged.
 	node.EnabledCmds = string(enabledCmds)

@@ -11,6 +11,7 @@ import (
 
 var (
 	nodesMu         sync.RWMutex
+	nodesLoadMu     sync.Mutex
 	cachedNodes     []*domain.Node
 	cachedNodesByID map[int64]*domain.Node
 	loadActiveNodes = func(db *sql.DB, credKey string) ([]*domain.Node, error) {
@@ -20,6 +21,9 @@ var (
 )
 
 func RefreshNodes(db *sql.DB, credKey string) error {
+	// Serialise reloads so an older read cannot overwrite a newer one.
+	nodesLoadMu.Lock()
+	defer nodesLoadMu.Unlock()
 	nodes, err := loadActiveNodes(db, credKey)
 	if err != nil {
 		return err

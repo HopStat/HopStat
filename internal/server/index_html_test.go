@@ -26,12 +26,18 @@ func TestInjectIndexHTML(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	indexHTML := []byte(`<!doctype html><html><head><!-- hopstat:bootstrap --><title>Looking Glass</title></head><body></body></html>`)
+	indexHTML := []byte(`<!doctype html><html><head><!-- hopstat:bootstrap --><title>Looking Glass</title><meta name="theme-color" content="#1e293b" /><meta name="apple-mobile-web-app-title" content="Looking Glass" /></head><body></body></html>`)
 	out := injectIndexHTML(indexHTML)
 
 	html := string(out)
 	if !strings.Contains(html, `<title>Test LG</title>`) {
 		t.Fatalf("expected injected title, got %q", html)
+	}
+	if !strings.Contains(html, `<meta name="apple-mobile-web-app-title" content="Test LG" />`) {
+		t.Fatalf("expected home-screen title, got %q", html)
+	}
+	if !strings.Contains(html, `<meta name="theme-color" content="#336699" />`) {
+		t.Fatalf("expected theme colour, got %q", html)
 	}
 	if !strings.Contains(html, `"header_color":"#336699"`) {
 		t.Fatalf("expected injected header color, got %q", html)

@@ -24,6 +24,7 @@ interface Props {
   selfUpdateEnabled?: boolean
   onUpdate?: () => void
   confirming?: boolean
+  updateError?: string | null
   onDismiss?: () => void
 }
 
@@ -43,6 +44,7 @@ export function WhatsNewDialog({
   selfUpdateEnabled = false,
   onUpdate,
   confirming = false,
+  updateError,
   onDismiss,
 }: Props) {
   const { t } = useI18n()
@@ -96,6 +98,10 @@ export function WhatsNewDialog({
             </p>
           )}
         </div>
+
+        {updateError ? (
+          <p role="alert" className="shrink-0 px-6 pb-3 text-sm text-destructive">{updateError}</p>
+        ) : null}
 
         <DialogFooter className="shrink-0 flex-col gap-2 border-t border-border/60 px-6 py-3 sm:flex-row sm:justify-between">
           {releaseUrl ? (

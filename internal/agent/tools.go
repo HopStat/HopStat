@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -20,34 +21,76 @@ func isBlockedIP(ip net.IP) bool {
 	return target.IsBlockedIP(ip)
 }
 
-func isValidTarget(target string) bool {
-	if strings.ContainsAny(target, ";|&`$(){}[]!><\n\r") || len(target) > 253 {
-		return false
-	}
-	// If it's already an IP, check the blocklist directly
-	if ip := net.ParseIP(target); ip != nil {
-		return !isBlockedIP(ip)
-	}
-	// For hostnames: resolve all addresses and verify none are blocked
-	addrs, err := net.LookupHost(target)
-	if err != nil || len(addrs) == 0 {
-		return false
-	}
-	for _, addr := range addrs {
-		if ip := net.ParseIP(addr); ip != nil && isBlockedIP(ip) {
-			return false
-		}
-	}
-	return true
+func isValidTarget(t string) bool {
+	_, err := resolveTarget(context.Background(), t)
+	return err == nil
 }
 
-func runPing(ctx context.Context, target string, count int) (*domain.PingResult, error) {
-	if !isValidTarget(target) {
-		return nil, fmt.Errorf("invalid target: %s", target)
+// resolveTarget validates a ping or traceroute target and returns the address that
+// was checked, so the command cannot re-resolve the name to a blocked one.
+func resolveTarget(ctx context.Context, t string) (string, error) {
+	if strings.ContainsAny(t, ";|&`$(){}[]!><\n\r") || len(t) > 253 {
+		return "", fmt.Errorf("invalid target: %s", t)
 	}
-	cmd := exec.CommandContext(ctx, "ping", "-c", fmt.Sprint(count), "-W", "2", target)
-	out, err := cmd.CombinedOutput()
-	raw := string(out)
+	if ip := net.ParseIP(t); ip != nil && isBlockedIP(ip) {
+		return "", fmt.Errorf("invalid target: %s", t)
+	}
+	resolved, err := target.ResolveHost(ctx, t)
+	if err != nil {
+		return "", fmt.Errorf("invalid target: %s", t)
+	}
+	return resolved, nil
+}
+
+// lineWriter collects command output and forwards each complete line.
+type lineWriter struct {
+	buf     bytes.Buffer
+	pending []byte
+	onLine  func(string)
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.buf.Write(p)
+	w.pending = append(w.pending, p...)
+	for {
+		i := bytes.IndexByte(w.pending, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		w.onLine(strings.TrimSuffix(string(w.pending[:i]), "\r"))
+		w.pending = w.pending[i+1:]
+	}
+}
+
+func (w *lineWriter) flush() {
+	if len(w.pending) > 0 {
+		w.onLine(string(w.pending))
+		w.pending = nil
+	}
+}
+
+// runCommand runs a command, streaming its output when ctx carries a line callback.
+func runCommand(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	onLine := domain.GetOnLine(ctx)
+	if onLine == nil {
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	w := &lineWriter{onLine: onLine}
+	cmd.Stdout = w
+	cmd.Stderr = w
+	err := cmd.Run()
+	w.flush()
+	return w.buf.String(), err
+}
+
+func runPing(ctx context.Context, t string, count int) (*domain.PingResult, error) {
+	resolved, err := resolveTarget(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := runCommand(ctx, "ping", "-c", fmt.Sprint(count), "-W", "2", resolved)
 	p := &parser.GenericParser{}
 	if err != nil {
 		if raw == "" {
@@ -65,13 +108,12 @@ func runPing(ctx context.Context, target string, count int) (*domain.PingResult,
 	return p.ParsePing(raw)
 }
 
-func runTraceroute(ctx context.Context, target string, maxHops int) (*domain.TracerouteResult, error) {
-	if !isValidTarget(target) {
-		return nil, fmt.Errorf("invalid target: %s", target)
+func runTraceroute(ctx context.Context, t string, maxHops int) (*domain.TracerouteResult, error) {
+	resolved, err := resolveTarget(ctx, t)
+	if err != nil {
+		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, "traceroute", "-m", fmt.Sprint(maxHops), "-w", "1", target)
-	out, err := cmd.CombinedOutput()
-	raw := string(out)
+	raw, err := runCommand(ctx, "traceroute", "-m", fmt.Sprint(maxHops), "-w", "1", resolved)
 	if err != nil && raw == "" {
 		return &domain.TracerouteResult{Raw: raw}, err
 	}
@@ -85,23 +127,28 @@ func runBGPRoute(ctx context.Context, prefix string) (*domain.BGPResult, error) 
 		return nil, err
 	}
 	prefix = resolved
+	ipv6 := strings.Contains(prefix, ":")
 
-	// Try birdc first
-	cmd := exec.CommandContext(ctx, "birdc", "show", "route", "for", prefix)
-	out, err := cmd.CombinedOutput()
-	raw := string(out)
+	// Try birdc first. BIRD 1.x serves IPv6 from a separate daemon.
+	bird := "birdc"
+	if ipv6 {
+		if _, err := exec.LookPath("birdc6"); err == nil {
+			bird = "birdc6"
+		}
+	}
+	raw, err := runCommand(ctx, bird, "show", "route", "for", prefix, "all")
 	if err == nil && strings.TrimSpace(raw) != "" {
-		p := parser.GetParser("bird")
-		result, parseErr := p.ParseBGPRoute(raw)
-		if parseErr == nil && len(result.Routes) > 0 {
+		if result := parser.ParseBirdBGPOnly(raw); len(result.Routes) > 0 {
 			return result, nil
 		}
 	}
 
 	// Try vtysh
-	cmd = exec.CommandContext(ctx, "vtysh", "-c", fmt.Sprintf("show ip bgp %s", prefix))
-	out, err = cmd.CombinedOutput()
-	raw = string(out)
+	command := "show ip bgp " + prefix
+	if ipv6 {
+		command = "show bgp ipv6 unicast " + prefix
+	}
+	raw, err = runCommand(ctx, "vtysh", "-c", command)
 	if err == nil && strings.TrimSpace(raw) != "" {
 		p := parser.GetParser("cisco")
 		return p.ParseBGPRoute(raw)

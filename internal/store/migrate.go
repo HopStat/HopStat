@@ -1,10 +1,12 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -56,24 +58,65 @@ func Migrate(db *sql.DB) error {
 		if applied[version] {
 			continue
 		}
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("begin migration %d: %w", version, err)
+		if version == 8 || version == 16 {
+			if err := runTableRebuildMigration(db, version, m); err != nil {
+				return err
+			}
+			continue
 		}
-		if err := applyMigration(tx, version, m); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("apply migration %d: %w", version, err)
-		}
-		if _, err := tx.Exec("INSERT INTO schema_migrations (version) VALUES (?)", version); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %d: %w", version, err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %d: %w", version, err)
+		if err := runMigration(db.Begin, version, m); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+func runMigration(begin func() (*sql.Tx, error), version int, m string) error {
+	tx, err := begin()
+	if err != nil {
+		return fmt.Errorf("begin migration %d: %w", version, err)
+	}
+	if err := applyMigration(tx, version, m); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("apply migration %d: %w", version, err)
+	}
+	if _, err := tx.Exec("INSERT INTO schema_migrations (version) VALUES (?)", version); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("record migration %d: %w", version, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %d: %w", version, err)
+	}
+	return nil
+}
+
+// runTableRebuildMigration runs a migration that drops and recreates a referenced table.
+// SQLite ignores PRAGMA foreign_keys inside a transaction, so foreign keys are switched
+// off on the connection beforehand; otherwise DROP TABLE would cascade into child rows.
+func runTableRebuildMigration(db *sql.DB, version int, m string) (err error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("begin migration %d: %w", version, err)
+	}
+	defer conn.Close()
+
+	var foreignKeys int
+	if err := conn.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+		return fmt.Errorf("read foreign_keys for migration %d: %w", version, err)
+	}
+	if foreignKeys != 0 {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+			return fmt.Errorf("disable foreign_keys for migration %d: %w", version, err)
+		}
+		defer func() {
+			if _, restoreErr := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON"); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("restore foreign_keys after migration %d: %w", version, restoreErr))
+			}
+		}()
+	}
+	return runMigration(func() (*sql.Tx, error) { return conn.BeginTx(ctx, nil) }, version, m)
 }
 
 func migrationsList() []string {
@@ -671,7 +714,8 @@ func SetAdminPassword(db *sql.DB, password string) error {
 	if err != nil {
 		return fmt.Errorf("hash admin password: %w", err)
 	}
-	res, err := db.Exec(`UPDATE users SET password_hash = ? WHERE email = ?`, string(hash), DefaultAdminEmail)
+	// The admin's email can be changed, so fall back to the single admin account.
+	res, err := db.Exec(`UPDATE users SET password_hash = ? WHERE id = (SELECT id FROM users ORDER BY email = ? DESC, id LIMIT 1)`, string(hash), DefaultAdminEmail)
 	if err != nil {
 		return fmt.Errorf("set admin password: %w", err)
 	}
@@ -680,6 +724,16 @@ func SetAdminPassword(db *sql.DB, password string) error {
 		return fmt.Errorf("no admin user found")
 	}
 	return nil
+}
+
+// AdminEmail returns the email of the admin account that SetAdminPassword updates.
+func AdminEmail(db *sql.DB) (string, error) {
+	var email string
+	err := db.QueryRow(`SELECT email FROM users ORDER BY email = ? DESC, id LIMIT 1`, DefaultAdminEmail).Scan(&email)
+	if err != nil {
+		return "", fmt.Errorf("query admin email: %w", err)
+	}
+	return email, nil
 }
 
 // ApplyAdminPassword sets the admin password. When force is true (e.g. config was

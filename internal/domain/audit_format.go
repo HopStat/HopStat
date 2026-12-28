@@ -3,7 +3,9 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -58,11 +60,11 @@ func DisplayAuditParams(raw string) string {
 	}
 
 	var extras []string
-	for k, v := range obj {
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
 		if k == "target" || k == "Target" {
 			continue
 		}
-		if extra := formatLegacyAuditExtra(k, v); extra != "" {
+		if extra := formatLegacyAuditExtra(k, obj[k]); extra != "" {
 			extras = append(extras, extra)
 		}
 	}
@@ -82,9 +84,10 @@ func legacyAuditTargetFromObject(obj map[string]any) string {
 	return ""
 }
 
+var legacyAuditTargetRe = regexp.MustCompile(`"target"\s*:\s*"([^"]+)"`)
+
 func legacyAuditTargetFromJSON(raw string) string {
-	re := regexp.MustCompile(`"target"\s*:\s*"([^"]+)"`)
-	if match := re.FindStringSubmatch(raw); len(match) > 1 {
+	if match := legacyAuditTargetRe.FindStringSubmatch(raw); len(match) > 1 {
 		return strings.TrimSpace(match[1])
 	}
 	return ""

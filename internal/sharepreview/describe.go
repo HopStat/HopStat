@@ -177,7 +177,18 @@ func describeBGP(tr bool, target, node string, s *Snapshot) string {
 		}
 		parts = append(parts, label+strings.Join(asns, " ")+more)
 	}
-	if s.OriginAS != "" {
+	if s.ViaDefaultRoute {
+		switch {
+		case s.UpstreamAS != "" && tr:
+			parts = append(parts, "varsayılan rota üzerinden "+s.UpstreamAS)
+		case s.UpstreamAS != "":
+			parts = append(parts, "via default route to "+s.UpstreamAS)
+		case tr:
+			parts = append(parts, "varsayılan rota üzerinden")
+		default:
+			parts = append(parts, "via default route")
+		}
+	} else if s.OriginAS != "" {
 		if tr {
 			parts = append(parts, "köken "+s.OriginAS)
 		} else {

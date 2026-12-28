@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os/exec"
 	"strings"
 	"sync"
@@ -106,10 +105,8 @@ func (d *Driver) Traceroute(ctx context.Context, target string, maxHops int) (*d
 		return nil, domain.ErrInvalidTarget
 	}
 
-	out, err := d.execOrStream(ctx, "traceroute", "-m", fmt.Sprint(maxHops), "-w", "1", resolved)
-	if err != nil {
-		return &domain.TracerouteResult{Raw: out}, nil
-	}
+	// An interrupted or failed traceroute still reports the hops it reached.
+	out, _ := d.execOrStream(ctx, "traceroute", "-m", fmt.Sprint(maxHops), "-w", "1", resolved)
 	return d.parser.ParseTraceroute(out)
 }
 
@@ -117,37 +114,39 @@ func (d *Driver) BGPRoute(ctx context.Context, prefix string) (*domain.BGPResult
 	if !d.node.CanExecute(domain.CmdBGPRoute) {
 		return nil, domain.ErrCommandDisabled
 	}
-	// Resolve if it's a hostname (only for non-CIDR targets)
-	if !strings.Contains(prefix, "/") && net.ParseIP(prefix) == nil {
-		resolved, err := resolveTarget(ctx, prefix)
-		if err != nil {
-			if errors.Is(err, domain.ErrDNSNotFound) {
-				return nil, domain.ErrDNSNotFound
-			}
-			return nil, domain.ErrInvalidTarget
+	normalized, err := targetpkg.NormalizeBGPLookup(ctx, prefix)
+	if err != nil {
+		if errors.Is(err, domain.ErrDNSNotFound) {
+			return nil, domain.ErrDNSNotFound
 		}
-		prefix = resolved
-	} else if strings.Contains(prefix, "/") {
-		if _, _, err := net.ParseCIDR(prefix); err != nil {
-			return nil, domain.ErrInvalidTarget
+		return nil, domain.ErrInvalidTarget
+	}
+	prefix = normalized
+	ipv6 := strings.Contains(prefix, ":")
+
+	bird := "birdc"
+	if ipv6 {
+		// BIRD 1.x serves IPv6 from a separate daemon.
+		if _, err := exec.LookPath("birdc6"); err == nil {
+			bird = "birdc6"
 		}
 	}
-
-	if _, err := exec.LookPath("birdc"); err == nil {
-		if out, err := d.execCmd(ctx, "birdc", "show", "route", "for", prefix); err == nil && out != "" {
-			p := parser.GetParser("bird")
-			result, parseErr := p.ParseBGPRoute(out)
-			if parseErr == nil && len(result.Routes) > 0 {
+	if _, err := exec.LookPath(bird); err == nil {
+		if out, err := d.execCmd(ctx, bird, "show", "route", "for", prefix, "all"); err == nil && out != "" {
+			if result := parser.ParseBirdBGPOnly(out); len(result.Routes) > 0 {
 				return result, nil
 			}
 		}
 	}
 
 	if _, err := exec.LookPath("vtysh"); err == nil {
-		if out, err := d.execCmd(ctx, "vtysh", "-c", fmt.Sprintf("show ip bgp %s", prefix)); err == nil && out != "" {
+		command := "show ip bgp " + prefix
+		if ipv6 {
+			command = "show bgp ipv6 unicast " + prefix
+		}
+		if out, err := d.execCmd(ctx, "vtysh", "-c", command); err == nil && out != "" {
 			p := parser.GetParser("cisco")
-			result, parseErr := p.ParseBGPRoute(out)
-			if parseErr == nil && len(result.Routes) > 0 {
+			if result, _ := p.ParseBGPRoute(out); len(result.Routes) > 0 {
 				return result, nil
 			}
 		}
@@ -168,21 +167,17 @@ func (d *Driver) execOrStream(ctx context.Context, name string, args ...string) 
 
 func (d *Driver) execCmd(ctx context.Context, name string, args ...string) (string, error) {
 	var outBytes []byte
-	var lastErr error
 	err := d.circuitBreaker.Call(func() error {
 		cmd := commandContext(ctx, name, args...)
-		outBytes, lastErr = cmd.CombinedOutput()
-		return lastErr
+		var err error
+		outBytes, err = cmd.CombinedOutput()
+		return err
 	})
-	if err == circuitbreaker.ErrCircuitOpen {
-		return "", err
-	}
-	return string(outBytes), lastErr
+	return string(outBytes), err
 }
 
 func (d *Driver) execCmdStream(ctx context.Context, onLine func(string), name string, args ...string) (string, error) {
 	var buf bytes.Buffer
-	var lastErr error
 
 	err := d.circuitBreaker.Call(func() error {
 		cmd := commandContext(ctx, name, args...)
@@ -230,12 +225,7 @@ func (d *Driver) execCmdStream(ctx context.Context, onLine func(string), name st
 		}()
 
 		wg.Wait()
-		lastErr = cmd.Wait()
-		return lastErr
+		return cmd.Wait()
 	})
-
-	if err == circuitbreaker.ErrCircuitOpen {
-		return "", err
-	}
-	return buf.String(), lastErr
+	return buf.String(), err
 }

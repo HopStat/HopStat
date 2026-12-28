@@ -21,7 +21,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const toggleTheme = () => {
     setTheme(prev => {
       const next: Theme = prev === 'dark' ? 'light' : 'dark'
-      localStorage.setItem(THEME_STORAGE_KEY, next)
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, next)
+      } catch {
+        // storage unavailable; the theme still changes for this visit
+      }
       return next
     })
   }

@@ -93,6 +93,10 @@ type Node struct {
 }
 
 func (n *Node) CanExecute(cmd CommandType) bool {
+	// No list stored means every supported command, as the query form assumes.
+	if len(n.EnabledCmds) == 0 {
+		return IsSupportedNodeCommand(string(cmd))
+	}
 	for _, c := range n.EnabledCmds {
 		if c == cmd {
 			return true

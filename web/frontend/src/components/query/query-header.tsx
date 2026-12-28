@@ -1,4 +1,5 @@
 import { Sun, Moon } from 'lucide-react'
+import { InstallAppButton } from '@/components/query/install-app-button'
 import { LocaleSwitcher } from '@/components/query/locale-switcher'
 import { VisitorBadge } from '@/components/query/visitor-badge'
 import { Button } from '@/components/ui/button'
@@ -30,6 +31,7 @@ export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute,
 
   const headerToolbar = (
     <>
+      <InstallAppButton />
       <LocaleSwitcher />
       {themeButton}
     </>

@@ -124,17 +124,19 @@ func TestBGPNeighborRepo_GetByIDMissing(t *testing.T) {
 	}
 }
 
-func TestNodeRepo_EncryptFailureUsesPlaintext(t *testing.T) {
+func TestNodeRepo_EncryptFailureRefusesPlaintext(t *testing.T) {
 	db := setupRepoDB(t)
 	repo := NewNodeRepo(db, "bad-key")
-	created, err := repo.Create(context.Background(), &domain.Node{
-		Name: "n", Type: domain.NodeTypeStandalone, Active: true, AgentToken: "plain",
-	})
-	if err != nil {
-		t.Fatal(err)
+	node := &domain.Node{ID: 1, Name: "n", Type: domain.NodeTypeStandalone, Active: true, AgentToken: "plain"}
+	if _, err := repo.Create(context.Background(), node); err == nil {
+		t.Fatal("expected Create to fail when encryption fails")
 	}
-	if created.AgentToken != "plain" {
-		t.Fatalf("token = %q", created.AgentToken)
+	if _, err := repo.Update(context.Background(), node); err == nil {
+		t.Fatal("expected Update to fail when encryption fails")
+	}
+	all, err := repo.GetAll(context.Background())
+	if err != nil || len(all) != 0 {
+		t.Fatalf("nodes = %d err %v", len(all), err)
 	}
 }
 

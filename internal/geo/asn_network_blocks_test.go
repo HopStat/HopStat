@@ -9,14 +9,14 @@ import (
 	"github.com/HopStat/HopStat/internal/domain"
 )
 
-func TestPickASNInfoPrefersBlockOverMMDB(t *testing.T) {
+func TestPickASNInfoPrefersMMDBOverBlock(t *testing.T) {
 	block := domain.ASInfo{ASN: 9121, CountryCode: "TR", OrgName: "TTNet"}
 	mm := domain.ASInfo{ASN: 4538, CountryCode: "CN", OrgName: "China Education and Research Network Center"}
 	got := pickASNInfo(&mm, true, block, true)
-	if got.ASN != 9121 {
-		t.Fatalf("asn: got %d, want 9121", got.ASN)
+	if got.ASN != 4538 {
+		t.Fatalf("asn: got %d, want 4538", got.ASN)
 	}
-	if got.OrgName != "TTNet" {
+	if got.OrgName != mm.OrgName {
 		t.Fatalf("org: got %q", got.OrgName)
 	}
 }
@@ -45,11 +45,7 @@ func TestLookupLongestASNBlockTurkNetPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	countryByGeoname, err := loadCountryByGeoname(locPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	blocks, err := loadASNNetworkBlocks(blocksPath, countryByGeoname)
+	blocks, err := loadASNNetworkBlocks(blocksPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,14 +57,14 @@ func TestLookupLongestASNBlockTurkNetPrefix(t *testing.T) {
 	if info.ASN != 9121 {
 		t.Fatalf("asn: got %d, want 9121", info.ASN)
 	}
-	if info.CountryCode != "TR" {
-		t.Fatalf("country: got %q, want TR", info.CountryCode)
+	if info.CountryCode != "" {
+		t.Fatalf("country: got %q, want none from geoname columns", info.CountryCode)
 	}
 
 	mm := domain.ASInfo{ASN: 4538, CountryCode: "CN", OrgName: "China Education and Research Network Center"}
 	got := pickASNInfo(&mm, true, info, true)
-	if got.ASN != 9121 {
-		t.Fatalf("picked asn: got %d, want 9121", got.ASN)
+	if got.ASN != 4538 {
+		t.Fatalf("picked asn: got %d, want 4538", got.ASN)
 	}
 }
 
@@ -88,11 +84,7 @@ func TestLookupLongestASNBlockTurkishPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	countryByGeoname, err := loadCountryByGeoname(locPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	blocks, err := loadASNNetworkBlocks(blocksPath, countryByGeoname)
+	blocks, err := loadASNNetworkBlocks(blocksPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +99,8 @@ func TestLookupLongestASNBlockTurkishPrefix(t *testing.T) {
 	if info.OrgName != "Turk Telekom" {
 		t.Fatalf("org: got %q", info.OrgName)
 	}
-	if info.CountryCode != "TR" {
-		t.Fatalf("country: got %q, want TR", info.CountryCode)
+	if info.CountryCode != "" {
+		t.Fatalf("country: got %q, want none from geoname columns", info.CountryCode)
 	}
 }
 
@@ -192,7 +184,7 @@ func TestASNBlockIndexLookupIPv4AndIPv6(t *testing.T) {
 	}
 
 	// Index without /0 to test IPv4 miss path.
-	v4Only, err := loadASNNetworkBlocks(v4Path, nil)
+	v4Only, err := loadASNNetworkBlocks(v4Path)
 	if err != nil {
 		t.Fatal(err)
 	}
