@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildQueryPath, isCommandSlug, parseQueryLocation, slugifyNodeName } from './query-share'
+import { buildQueryPath, buildShareUrl, isCommandSlug, parseQueryLocation, slugifyNodeName } from './query-share'
 
 describe('slugifyNodeName', () => {
   it('folds names down to ASCII path segments', () => {
@@ -74,5 +74,15 @@ describe('isCommandSlug', () => {
     expect(isCommandSlug('ping')).toBe(true)
     expect(isCommandSlug('bgp')).toBe(true)
     expect(isCommandSlug('sofia')).toBe(false)
+  })
+})
+
+describe('share links', () => {
+  it('builds a full URL', () => {
+    expect(buildShareUrl({ command: 'ping', target: '8.8.8.8' })).toBe(`${window.location.origin}/ping/8.8.8.8`)
+  })
+
+  it('falls back to the default node when the node segment is malformed', () => {
+    expect(parseQueryLocation('/%E0%A4%A/ping/8.8.8.8')).toEqual({ command: 'ping', target: '8.8.8.8', node: null })
   })
 })

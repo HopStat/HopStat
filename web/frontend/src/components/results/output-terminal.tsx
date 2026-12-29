@@ -8,26 +8,29 @@ import { TypewriterStatus } from './typewriter-status'
 interface Props {
   lines: string[]
   isRunning?: boolean
+  /** The query failed or its stream was lost, so the output must not be called completed. */
+  failed?: boolean
   animateHops?: boolean
   /** Full report to copy instead of the bare output lines. */
   copyText?: () => string
 }
 
-export function OutputTerminal({ lines, isRunning, animateHops, copyText }: Props) {
+export function OutputTerminal({ lines, isRunning, failed, animateHops, copyText }: Props) {
   const { t } = useI18n()
   const bodyRef = useRef<HTMLDivElement>(null)
   const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   useEffect(() => {
-    const body = bodyRef.current
-    if (!body) return
+    const body = bodyRef.current!
     body.scrollTop = body.scrollHeight
   }, [lines.length, isRunning])
 
   const handleCopy = async () => {
     if (!(await copyToClipboard(copyText ? copyText() : lines.join('\n')))) return
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    clearTimeout(copiedTimer.current)
+    copiedTimer.current = setTimeout(() => setCopied(false), 2000)
   }
 
   function renderLine(line: string, i: number) {
@@ -70,7 +73,7 @@ export function OutputTerminal({ lines, isRunning, animateHops, copyText }: Prop
         aria-busy={isRunning || undefined}
       >
         <Terminal className="output-terminal__prompt w-3.5 h-3.5 text-muted-foreground shrink-0" aria-hidden />
-        <TypewriterStatus active={!!isRunning} />
+        {!failed && <TypewriterStatus active={!!isRunning} />}
         {lines.length > 0 && (
           <button
             onClick={handleCopy}

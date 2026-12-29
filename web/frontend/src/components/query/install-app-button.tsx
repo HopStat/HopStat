@@ -14,7 +14,8 @@ export function InstallAppButton() {
 
   function handleClick() {
     if (mode === 'prompt') {
-      void prompt()
+      // The browser may refuse to show its dialog; there is nothing to do about it here.
+      prompt().catch(() => {})
       return
     }
     setIosOpen(true)

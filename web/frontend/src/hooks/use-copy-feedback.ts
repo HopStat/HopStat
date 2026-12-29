@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { copyToClipboard } from '@/lib/clipboard'
 
 /**
@@ -7,12 +7,15 @@ import { copyToClipboard } from '@/lib/clipboard'
  */
 export function useCopyFeedback(text: () => string) {
   const [copied, setCopied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const copy = useCallback(() => {
     void copyToClipboard(text()).then(ok => {
       if (!ok) return
       setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      // A repeat copy restarts the two seconds instead of being cut short by the first timer.
+      clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => setCopied(false), 2000)
     })
   }, [text])
 

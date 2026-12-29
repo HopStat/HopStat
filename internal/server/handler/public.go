@@ -1117,7 +1117,8 @@ func UpdateAccount(db *sql.DB) gin.HandlerFunc {
 			return
 		}
 
-		if _, err := mail.ParseAddress(req.Email); err != nil {
+		// ParseAddress also accepts "Name <user@host>", which the login form could never match.
+		if addr, err := mail.ParseAddress(req.Email); err != nil || addr.Address != strings.TrimSpace(req.Email) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid email format"})
 			return
 		}
@@ -1257,6 +1258,11 @@ type communityRuleRequest struct {
 }
 
 func (req communityRuleRequest) rule(id int64) (*domain.CommunityRule, string) {
+	// Stored with stray spaces, a rule would show but never match a route.
+	community := strings.TrimSpace(req.Community)
+	if community == "" {
+		return nil, "community is required"
+	}
 	severity := domain.NormalizeSeverity(domain.Severity(req.Severity))
 	switch severity {
 	case "":
@@ -1281,7 +1287,7 @@ func (req communityRuleRequest) rule(id int64) (*domain.CommunityRule, string) {
 	}
 	return &domain.CommunityRule{
 		ID:          id,
-		Community:   req.Community,
+		Community:   community,
 		Severity:    severity,
 		MessageI18n: req.MessageI18n,
 		Scope:       scope,

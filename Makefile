@@ -15,7 +15,7 @@ test:
 	go test -shuffle=on $(GOPKGS)
 
 test-cover:
-	go test -shuffle=on $(GOPKGS) -coverprofile=coverage.out -covermode=atomic -coverpkg=./internal/...
+	go test -shuffle=on $(GOPKGS) -coverprofile=coverage.out -covermode=atomic -coverpkg=./internal/...,./cmd/...
 	go tool cover -func=coverage.out | tail -1
 	@./scripts/coverage-gate.sh coverage.out
 

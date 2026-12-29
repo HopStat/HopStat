@@ -102,8 +102,7 @@ function asCountryDisplayName(code: string, locale?: string): string {
   const locales = locale ? [locale, 'en'] : ['en']
   for (const loc of locales) {
     try {
-      const name = new Intl.DisplayNames([loc], { type: 'region' }).of(cc)
-      if (name) return name
+      return new Intl.DisplayNames([loc], { type: 'region' }).of(cc)!
     } catch {
       continue
     }

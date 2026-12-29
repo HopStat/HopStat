@@ -61,13 +61,10 @@ export function ResultContainer({ queryId, command, historyContext, shareUrl, on
   const rawLines = result?.raw?.split('\n').filter(line => line.length > 0) ?? []
   const displayLines = lines.length > 0 ? lines : rawLines
 
-  const pingFromLines = useMemo(
-    () => (command === 'ping' ? parsePingFromLines(displayLines) : null),
-    [command, displayLines],
+  const pingDisplay = useMemo(
+    () => (command === 'ping' ? mergePingResult(parsePingFromLines(displayLines), pingParsed) : {}),
+    [command, displayLines, pingParsed],
   )
-  const pingDisplay = useMemo(() => {
-    return command === 'ping' ? mergePingResult(pingFromLines ?? {}, pingParsed) : {}
-  }, [pingFromLines, pingParsed, command])
 
   const bgpParsed = result?.parsed as BGPResult | null | undefined
 
@@ -90,7 +87,10 @@ export function ResultContainer({ queryId, command, historyContext, shareUrl, on
 
   if (!queryId) return null
 
-  if (error && lines.length === 0) {
+  const hasBgpRoutes = Boolean(bgpParsed?.routes?.length)
+
+  // Output or routes that arrived before the stream was lost stay up, with the error below.
+  if (error && displayLines.length === 0 && !hasBgpRoutes) {
     return (
       <QueryErrorAlert
         message={translateQueryError(t, undefined, error)}
@@ -102,7 +102,6 @@ export function ResultContainer({ queryId, command, historyContext, shareUrl, on
   const isRunning = !error && (!result || result.status === 'pending' || result.status === 'running')
   const isError = result?.status === 'error'
 
-  const hasBgpRoutes = Boolean(bgpParsed?.routes?.length)
   const hasNodePaths = command === 'bgp_route' &&
     Boolean(result?.as_path_nodes?.some(entry => !entry.no_route && entry.as_path?.length))
   const showNetworkMap = hasNodePaths || shouldShowBgpAsPathMap(command, mapAsPath, {
@@ -200,6 +199,7 @@ export function ResultContainer({ queryId, command, historyContext, shareUrl, on
         <OutputTerminal
           lines={displayLines}
           isRunning={terminalRunning}
+          failed={isError || Boolean(error)}
           animateHops={command === 'traceroute'}
           copyText={copyResultText}
         />

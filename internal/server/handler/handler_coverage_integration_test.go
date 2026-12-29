@@ -235,6 +235,13 @@ func TestUpdateAccount_ValidationErrors(t *testing.T) {
 		t.Fatalf("invalid email status = %d", w.Code)
 	}
 
+	// Storing the display-name form would lock the admin out: the login form cannot send it.
+	c, w = setupAdminContext(db, http.MethodPut, "/admin/account", `{"email":"Admin <admin2@hopstat.local>","current_password":"password12345"}`, adminID)
+	UpdateAccount(db)(c)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("display-name email status = %d", w.Code)
+	}
+
 	c, w = setupAdminContext(db, http.MethodPut, "/admin/account", `{"email":"`+store.DefaultAdminEmail+`","current_password":"password12345"}`, adminID)
 	UpdateAccount(db)(c)
 	if w.Code != http.StatusBadRequest {

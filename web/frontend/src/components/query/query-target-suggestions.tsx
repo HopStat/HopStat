@@ -149,6 +149,7 @@ export function QueryTargetSuggestions({
                 aria-selected={active}
                 onMouseDown={e => {
                   e.preventDefault()
+                  if (e.button !== 0) return
                   onSelect(entry)
                 }}
                 className={cn(
@@ -174,6 +175,7 @@ export function QueryTargetSuggestions({
                 onMouseDown={e => {
                   e.preventDefault()
                   e.stopPropagation()
+                  if (e.button !== 0) return
                   onDelete(entry.key)
                 }}
                 className={cn(

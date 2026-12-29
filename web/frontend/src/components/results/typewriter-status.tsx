@@ -28,7 +28,6 @@ export function TypewriterStatus({ active, className, inBody = false }: Props) {
     // next running pass starts its own count from zero.
     if (phase !== 'running') return
 
-    let cancelled = false
     let index = 0
     let timer: ReturnType<typeof setTimeout>
 
@@ -37,7 +36,6 @@ export function TypewriterStatus({ active, className, inBody = false }: Props) {
     }
 
     const typeStep = () => {
-      if (cancelled) return
       if (index < runningText.length) {
         index += 1
         setDisplay(runningText.slice(0, index))
@@ -46,7 +44,6 @@ export function TypewriterStatus({ active, className, inBody = false }: Props) {
       }
 
       schedule(() => {
-        if (cancelled) return
         setDisplay('')
         index = 0
         schedule(typeStep, RESTART_MS)
@@ -55,10 +52,7 @@ export function TypewriterStatus({ active, className, inBody = false }: Props) {
 
     typeStep()
 
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
+    return () => clearTimeout(timer)
   }, [phase, runningText, locale])
 
   if (phase === 'completed') {

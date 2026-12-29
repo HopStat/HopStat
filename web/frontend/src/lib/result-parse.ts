@@ -107,18 +107,9 @@ export function parsePingFromLines(lines: string[]): PingResult {
       if (seq > maxSeq) maxSeq = seq
     }
 
-    const timeMatch = trimmed.match(/time[=<]([\d.]+)\s*ms/i)
-    if (timeMatch) {
-      const t = parseFloat(timeMatch[1])
-      if (!Number.isNaN(t)) rtts.push(t)
-    } else if (/(?:^|\s)seq=\d+/i.test(trimmed)) {
-      // MikroTik: "seq=1 time=1.2ms" — exclude Linux "icmp_seq=" lines (handled above).
-      const mikrotikTime = trimmed.match(/time=([\d.]+)/)
-      if (mikrotikTime) {
-        const t = parseFloat(mikrotikTime[1])
-        if (!Number.isNaN(t)) rtts.push(t)
-      }
-    }
+    // A duplicate answers a probe already counted; the server leaves it out as well.
+    const rtt = trimmed.includes('DUP!') ? null : extractPingTime(trimmed)
+    if (rtt != null) rtts.push(rtt)
   }
 
   if (rtts.length > 0) {
@@ -149,19 +140,26 @@ export function parsePingFromLines(lines: string[]): PingResult {
   return result
 }
 
-function extractPingSeq(line: string): number | null {
-  const patterns = [
-    /icmp_seq=(\d+)/i,
-    /icmp_seq[=\s]+(\d+)/i,
-    /(?:^|\s)seq=(\d+)/i,
-  ]
-  for (const pattern of patterns) {
-    const match = line.match(pattern)
-    if (!match) continue
-    const seq = parseInt(match[1], 10)
-    return Number.isNaN(seq) ? null : seq
+const MS_PER_UNIT: Record<string, number> = { us: 0.001, ms: 1, s: 1000 }
+
+/** Reply time in ms. MikroTik writes compound and sub-millisecond times: "1ms200us", "345us". */
+function extractPingTime(line: string): number | null {
+  const match = line.match(/time[=<]((?:\d+(?:\.\d+)?\s*(?:us|ms|s)(?![a-z]))+)/i)
+  if (match) {
+    let total = 0
+    for (const [, value, unit] of match[1].matchAll(/(\d+(?:\.\d+)?)\s*(us|ms|s)/gi)) {
+      total += Number(value) * MS_PER_UNIT[unit.toLowerCase()]
+    }
+    return total
   }
-  return null
+  // MikroTik may leave the unit out; Linux "icmp_seq=" lines never do.
+  const bare = /(?:^|\s)seq=\d+/i.test(line) && line.match(/time=(\d+(?:\.\d+)?)/)
+  return bare ? Number(bare[1]) : null
+}
+
+function extractPingSeq(line: string): number | null {
+  const match = line.match(/icmp_seq[=\s]+(\d+)/i) ?? line.match(/(?:^|\s)seq=(\d+)/i)
+  return match ? Number(match[1]) : null
 }
 
 function pickNumber(lineVal?: number, serverVal?: number): number | undefined {
@@ -172,8 +170,8 @@ function pickNumber(lineVal?: number, serverVal?: number): number | undefined {
 
 export function mergePingResult(fromLines: PingResult, fromServer?: PingResult | null): PingResult {
   // The server always sends every field, so zeros across the board mean it parsed nothing.
-  if (fromServer && !fromServer.packets_sent && !fromServer.packets_recv && !fromServer.packet_loss &&
-      (fromLines.packets_sent || fromLines.packets_recv)) {
+  // The lines decide then, and what they do not know either stays unknown rather than zero.
+  if (fromServer && !fromServer.packets_sent && !fromServer.packets_recv && !fromServer.packet_loss) {
     return { ...fromLines, raw: fromServer.raw || fromLines.raw }
   }
   return {
@@ -185,17 +183,6 @@ export function mergePingResult(fromLines: PingResult, fromServer?: PingResult |
     avg_rtt: pickNumber(fromLines.avg_rtt, fromServer?.avg_rtt),
     max_rtt: pickNumber(fromLines.max_rtt, fromServer?.max_rtt),
   }
-}
-
-export function hasPingData(result: PingResult): boolean {
-  return (
-    (result.packets_sent ?? 0) > 0 ||
-    (result.packets_recv ?? 0) > 0 ||
-    result.packet_loss != null ||
-    result.min_rtt != null ||
-    result.avg_rtt != null ||
-    result.max_rtt != null
-  )
 }
 
 /** Ping command finished streaming (summary line present); backend may still be enriching AS path. */

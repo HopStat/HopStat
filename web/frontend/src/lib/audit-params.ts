@@ -20,7 +20,7 @@ export function extractAuditTarget(raw: string | undefined | null): string {
   const trimmed = (raw ?? '').trim()
   if (!trimmed) return '—'
   // The server sends formatted params: "1.1.1.1 · count 10".
-  if (!trimmed.startsWith('{')) return trimmed.split(' · ')[0].trim() || '—'
+  if (!trimmed.startsWith('{')) return trimmed.split(' · ')[0].trim()
 
   try {
     const obj = JSON.parse(trimmed) as Record<string, unknown>

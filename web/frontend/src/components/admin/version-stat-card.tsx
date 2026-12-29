@@ -26,6 +26,8 @@ export function VersionStatCard() {
   const [whatsNewReleaseNotes, setWhatsNewReleaseNotes] = useState<string | undefined>()
   const restartAbortRef = useRef<AbortController | null>(null)
 
+  const isUpdating = updateState !== 'idle'
+
   function loadStatus() {
     return api
       .get<UpdateStatus>('/admin/update/status')
@@ -39,17 +41,6 @@ export function VersionStatCard() {
       .catch((err: Error) => setLoadError(err.message))
   }
 
-  async function loadReleaseNotes(since: string) {
-    const sinceParam = since.trim()
-    const path = sinceParam
-      ? `/admin/update/status?since=${encodeURIComponent(sinceParam)}`
-      : '/admin/update/status'
-    const data = await api.get<UpdateStatus>(path)
-    setWhatsNewReleaseVersions(data.release_versions)
-    setWhatsNewReleaseNotes(data.release_notes)
-    return data
-  }
-
   useEffect(() => {
     void loadStatus()
   }, [])
@@ -60,42 +51,37 @@ export function VersionStatCard() {
     }
   }, [])
 
-  async function openWhatsNew(version: string, since?: string) {
-    const sinceVersion = since?.trim() || getLastSeenVersion() || status?.current || ''
+  async function openWhatsNew(status: UpdateStatus) {
+    const since = getLastSeenVersion() || status.current
+    let notes = status
     try {
-      await loadReleaseNotes(sinceVersion)
+      notes = await api.get<UpdateStatus>(`/admin/update/status?since=${encodeURIComponent(since)}`)
     } catch {
-      setWhatsNewReleaseNotes(status?.release_notes)
+      // The notes already loaded with the card still describe the latest release.
     }
-    setWhatsNewFromVersion(status?.current || '')
-    setWhatsNewVersion(version)
+    setWhatsNewReleaseVersions(notes.release_versions)
+    setWhatsNewReleaseNotes(notes.release_notes)
+    setWhatsNewFromVersion(status.current)
+    setWhatsNewVersion(status.update_available ? status.latest : status.current)
     setWhatsNewOpen(true)
   }
 
-  function dismissWhatsNew() {
-    if (!status?.update_available) {
-      const version = whatsNewVersion || status?.current || ''
-      if (version) {
-        setLastSeenVersion(version)
-      }
-    }
+  function dismissWhatsNew(status: UpdateStatus) {
+    if (!status.update_available) setLastSeenVersion(whatsNewVersion)
   }
 
-  async function applyUpdate() {
-    if (!status?.update_available || !status.self_update_enabled || updateState !== 'idle') return
-    const targetVersion = status.latest
+  async function applyUpdate(targetVersion: string) {
     setUpdateState('applying')
     setUpdateError(null)
+    // Created before the request, so leaving the page while it is pending also cancels the
+    // wait and the reload that ends it.
+    const { signal } = restartAbortRef.current = new AbortController()
     try {
       await api.post('/admin/update/apply')
       setUpdateState('restarting')
+      await waitForHealth({ expectedVersion: targetVersion, signal })
+      // Only once it runs: after a failed update the skipped notes are still unseen.
       setLastSeenVersion(targetVersion)
-      restartAbortRef.current?.abort()
-      restartAbortRef.current = new AbortController()
-      await waitForHealth({
-        expectedVersion: targetVersion,
-        signal: restartAbortRef.current.signal,
-      })
       window.location.reload()
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return
@@ -104,21 +90,15 @@ export function VersionStatCard() {
     }
   }
 
-  function handleCardClick() {
-    if (!status || updateState === 'applying' || updateState === 'restarting') return
-    const target = status.update_available ? status.latest : status.current
-    void openWhatsNew(target, getLastSeenVersion() || status.current)
+  function handleCardClick(status: UpdateStatus) {
+    if (isUpdating) return
+    void openWhatsNew(status)
   }
 
-  function handleCardKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  function handleCardKeyDown(event: React.KeyboardEvent<HTMLDivElement>, status: UpdateStatus) {
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
-    handleCardClick()
-  }
-
-  function handleRetryClick(event: React.MouseEvent<HTMLButtonElement>) {
-    event.stopPropagation()
-    void loadStatus()
+    handleCardClick(status)
   }
 
   if (loadError) {
@@ -134,7 +114,7 @@ export function VersionStatCard() {
           {loadError}
         </p>
         <div className="admin-version-card__actions">
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={handleRetryClick}>
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={loadStatus}>
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
             {t('admin.retry')}
           </Button>
@@ -147,7 +127,6 @@ export function VersionStatCard() {
     return <Skeleton className="admin-version-card h-[5rem] w-full rounded-xl" />
   }
 
-  const isUpdating = updateState === 'applying' || updateState === 'restarting'
   const current = formatReleaseVersion(status.current)
   const latest = formatReleaseVersion(status.latest)
   const cardState = status.update_available ? 'update' : 'current'
@@ -160,8 +139,8 @@ export function VersionStatCard() {
         tabIndex={isUpdating ? -1 : 0}
         aria-disabled={isUpdating}
         aria-label={t('admin.whats_new_open')}
-        onClick={handleCardClick}
-        onKeyDown={handleCardKeyDown}
+        onClick={() => handleCardClick(status)}
+        onKeyDown={event => handleCardKeyDown(event, status)}
       >
         <div className="admin-version-card__header">
           <span className="admin-version-card__label">{t('admin.version')}</span>
@@ -205,10 +184,10 @@ export function VersionStatCard() {
         releaseUrl={status.release_url}
         updateAvailable={status.update_available}
         selfUpdateEnabled={status.self_update_enabled}
-        onUpdate={applyUpdate}
+        onUpdate={() => applyUpdate(status.latest)}
         confirming={isUpdating}
         updateError={updateError}
-        onDismiss={dismissWhatsNew}
+        onDismiss={() => dismissWhatsNew(status)}
       />
     </>
   )

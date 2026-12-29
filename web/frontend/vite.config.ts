@@ -19,22 +19,14 @@ export default defineConfig({
     // undefined unless --localstorage-file is set, and that shadows jsdom's Storage.
     execArgv: ['--no-experimental-webstorage'],
     globals: true,
+    setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     coverage: {
       provider: 'v8',
-      // The logic layer only. Components and pages are covered by the browser suite in
-      // e2e/, which exercises them as rendered pages rather than in isolation.
-      include: ['src/lib/**', 'src/hooks/**'],
-      exclude: ['**/*.test.{ts,tsx}'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.{ts,tsx}', 'src/test/**', 'src/types/**'],
       reporter: ['text-summary'],
-      // A ratchet, not a target: set just under the measured baseline so coverage cannot
-      // slide, without demanding low-value tests to reach a round number.
-      thresholds: {
-        statements: 62,
-        branches: 50,
-        functions: 56,
-        lines: 63,
-      },
+      thresholds: { 100: true },
     },
   },
   build: {
@@ -42,6 +34,8 @@ export default defineConfig({
     emptyOutDir: true,
     manifest: true,
     sourcemap: false,
+    // The server's CSP allows fonts from 'self' only, so an inlined data: font never loads.
+    assetsInlineLimit: file => (/\.woff2?$/.test(file) ? false : undefined),
   },
   server: {
     port: 5173,

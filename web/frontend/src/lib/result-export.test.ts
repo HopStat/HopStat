@@ -63,3 +63,11 @@ describe('buildResultText', () => {
     expect(buildResultText({ command: 'ping', target: '8.8.8.8', lines: [] })).toContain('(no output)')
   })
 })
+
+describe('incomplete routes', () => {
+  it('writes placeholders for fields the router left out', () => {
+    const bgp = { raw: '', routes: [{ prefix: '', next_hop: '', as_path: [], origin: '' }] } as unknown as BGPResult
+    expect(buildResultText({ command: 'bgp_route', target: 'x', lines: [], bgp }).split('\n')[2])
+      .toBe('prefix=-  next_hop=-  as_path=-  origin=-  local_pref=0  med=0')
+  })
+})

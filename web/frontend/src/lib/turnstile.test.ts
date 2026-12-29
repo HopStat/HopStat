@@ -243,3 +243,67 @@ describe('turnstileWidgetShown', () => {
     box.remove()
   })
 })
+
+describe('turnstile edge cases', () => {
+  it('polls on a timer until the client appears', async () => {
+    vi.useFakeTimers()
+    const pending = whenTurnstileReady()
+    document.head.querySelector('script[data-turnstile]')!.dispatchEvent(new Event('load'))
+    await vi.advanceTimersByTimeAsync(120)
+    const api = client()
+    window.turnstile = api
+    await vi.advanceTimersByTimeAsync(50)
+    await expect(pending).resolves.toBe(api)
+  })
+
+  it('fails a waiting query when the widget reports an error', async () => {
+    let fail: () => void = () => {}
+    const api = client({ render: (_el, options) => { fail = options['error-callback']!; return 'widget-1' } })
+    const session = new TurnstileSession()
+    session.mount(api, document.createElement('div'), 'site-key')
+    const pending = session.getToken(api)
+    fail()
+    await expect(pending).rejects.toThrow('turnstile failed')
+  })
+
+  it('can be reset and removed before the widget exists', () => {
+    const [reset, remove] = [vi.fn(), vi.fn()]
+    const session = new TurnstileSession()
+    session.reset(client({ reset }))
+    session.remove(client({ remove }))
+    expect(reset).not.toHaveBeenCalled()
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('follows the current iframe with the resize observer', async () => {
+    const observed = new Set<Element>()
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      observe(el: Element) { observed.add(el) }
+      unobserve(el: Element) { observed.delete(el) }
+      disconnect = disconnect
+    })
+    const box = document.createElement('div')
+    const [first, second] = [document.createElement('iframe'), document.createElement('iframe')]
+    box.append(first)
+    const stop = watchTurnstileBox(box)
+    expect([...observed]).toEqual([box, first])
+
+    box.replaceChildren(second)
+    await vi.waitFor(() => expect([...observed]).toEqual([box, second]))
+    stop()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('works without a resize observer', async () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    const box = document.body.appendChild(document.createElement('div'))
+    const stop = watchTurnstileBox(box)
+    const frame = document.createElement('iframe')
+    size(frame, 300, 65)
+    box.append(frame)
+    await vi.waitFor(() => expect(box.classList.contains('query-form-turnstile--shown')).toBe(true))
+    stop()
+    box.remove()
+  })
+})

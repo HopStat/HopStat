@@ -60,3 +60,22 @@ describe('dedupeQueryHistory', () => {
     expect(dedupeQueryHistory(many, 4)).toHaveLength(4)
   })
 })
+
+describe('ranking and highlighting edge cases', () => {
+  it('puts an exact match first, whatever command it used', () => {
+    const list = [
+      { ...entries[0], key: 'a', target: '1.1.1.10', command: 'ping' },
+      { ...entries[0], key: 'b', target: '1.1.1.1', command: 'traceroute' },
+      { ...entries[0], key: 'c', target: '9.1.1.1.1', command: 'traceroute' },
+      { ...entries[0], key: 'd', target: '9.1.1.1.1', command: 'traceroute' },
+      { ...entries[0], key: 'e', target: 'example.com', command: 'ping' },
+    ]
+    expect(rankQueryHistory(list, '1.1.1.1', 'ping').map(item => item.key)).toEqual(['b', 'a', 'c', 'd'])
+  })
+
+  it('highlights nothing for a blank or absent query', () => {
+    const plain = { before: '8.8.8.8', match: '', after: '' }
+    expect(highlightMatch('8.8.8.8', '  ')).toEqual(plain)
+    expect(highlightMatch('8.8.8.8', '1.1')).toEqual(plain)
+  })
+})

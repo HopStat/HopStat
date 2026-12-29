@@ -326,9 +326,10 @@ Run tests:
 ```bash
 make test
 make test-race
-make test-cover    # internal packages — 100% statement coverage required
+make test-cover    # cmd and internal — 100% statement coverage required
+make test-smoke    # drives the compiled binary: server, agent, admin API
 make lint
-cd web/frontend && npm test
+cd web/frontend && npm run test:cover    # 100% coverage required
 ```
 
 ## License

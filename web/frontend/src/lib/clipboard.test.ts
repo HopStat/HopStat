@@ -48,6 +48,12 @@ describe('copyToClipboard', () => {
     expect(exec).toHaveBeenCalledWith('copy')
   })
 
+  it('copies when nothing had focus', async () => {
+    vi.spyOn(document, 'activeElement', 'get').mockReturnValue(null)
+    setExecCommand(() => true)
+    await expect(copyToClipboard('x')).resolves.toBe(true)
+  })
+
   it('reports failure when neither method works', async () => {
     setClipboard(undefined)
     setExecCommand(undefined)

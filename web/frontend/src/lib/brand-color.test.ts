@@ -11,6 +11,8 @@ import {
   LIGHT_SURFACE_CARD,
   normalizeHex,
   relativeLuminance,
+  solveLightness,
+  tintedSurfaceLuminances,
 } from './brand-color'
 
 const AA_TEXT = 4.5
@@ -188,5 +190,30 @@ describe('dark surfaces', () => {
       expect(surfaces.card).toBe('hsl(212 26% 7.5%)')
       expect(surfaces.surfaceElevated).toBe('hsl(212 26% 10.5%)')
     }
+  })
+})
+
+describe('short hex colours', () => {
+  it('expands them', () => {
+    expect(normalizeHex(' AbC ')).toBe('#aabbcc')
+    expect(hexToRgb('#0f8')).toEqual([0, 255, 136])
+  })
+})
+
+describe('unusable input', () => {
+  it.each([undefined, null, '', '#12', 'red', '#gggggg'])('rejects %j as a colour', value => {
+    expect(normalizeHex(value)).toBeNull()
+    expect(hexToHSL(value ?? '')).toBeNull()
+    expect(hexToRgb(value ?? '')).toBeNull()
+    expect(tintedSurfaceLuminances(value ?? '', 0, 0, 'light')).toEqual([])
+  })
+
+  it('builds the default palette from it', () => {
+    expect(buildBrandPalette(undefined)).toEqual(buildBrandPalette('#1e293b'))
+  })
+
+  it('goes to the far end when no lightness can reach the contrast', () => {
+    expect(solveLightness(0, 0, [1, 0.9], 25, 50)).toBe('#000000')
+    expect(solveLightness(0, 0, [0, 1], 10, 50)).toBe('#ffffff')
   })
 })

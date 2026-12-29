@@ -587,3 +587,46 @@ describe('edges crossing a column', () => {
     }
   })
 })
+
+describe('irregular input', () => {
+  it('skips an entry without a path and works without AS names', () => {
+    const graph = buildNetworkGraph([entry(1, 'A', [100]), { node_id: 2, node_name: 'B' }], undefined)!
+    expect(graph.vertices.map(v => v.key)).toEqual(['n:1', 'as:100'])
+    expect(graph.vertices[1]).toMatchObject({ org: '', cc: '', flag: '' })
+  })
+
+  it('drops the prepend count when paths disagree on it', () => {
+    const graph = buildNetworkGraph([entry(1, 'A', [100, 100, 900]), entry(2, 'B', [100, 900])], [])!
+    expect(graph.vertices.find(v => v.asn === 100)).toMatchObject({ count: 1, label: 'AS100' })
+  })
+
+  it('marks a shared edge as a default route only when every path takes it that way', () => {
+    const viaDefault = (second: boolean) => buildNetworkGraph([
+      entry(1, 'A', [100, 900], { via_default_route: true }),
+      entry(2, 'B', [100, 900], { via_default_route: second }),
+    ], [])!.edges.find(e => e.key === 'as:100|as:900')!.viaDefaultRoute
+    expect(viaDefault(true)).toBe(true)
+    expect(viaDefault(false)).toBe(false)
+  })
+
+  it('lists a chain once when a node reports two live routes', () => {
+    const graph = buildNetworkGraph([
+      entry(1, 'A', [100, 900], { best: true }),
+      entry(1, 'A', [100, 900], { best: true }),
+    ], [])!
+    expect(graph.vertices.find(v => v.asn === 900)!.paths).toEqual(['1|live'])
+    expect(graph.edges.every(e => e.paths.length === 1)).toBe(true)
+  })
+
+  it('still places every hop when nodes disagree on the order in a circle', () => {
+    const graph = buildNetworkGraph([
+      entry(1, 'A', [100, 200]), entry(2, 'B', [200, 300]), entry(3, 'C', [300, 100]),
+    ], [])!
+    expect(graph.vertices).toHaveLength(6)
+    expect(graph.edges).toHaveLength(6)
+    for (const v of graph.vertices) {
+      expect(v.kind === 'node' ? v.col === 0 : v.col >= 1).toBe(true)
+    }
+    expect(graph.edges.every(e => e.d.startsWith('M ') && !e.d.includes('NaN'))).toBe(true)
+  })
+})

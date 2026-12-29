@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import { NetworkMap } from './network-map'
 import type { NodeASPath } from '@/types/domain'
 
@@ -248,5 +248,104 @@ describe('NetworkMap node selection', () => {
     expect(onNodeSelect).not.toHaveBeenCalled()
     // Only the node boxes advertise themselves as actionable.
     expect(container.querySelectorAll('g[role="button"]')).toHaveLength(2)
+  })
+})
+
+describe('NetworkMap focus and captions', () => {
+  it('sets a default-route path apart', () => {
+    const { container } = renderMap({ entries: [{ ...entries[0], via_default_route: true }, entries[1]] })
+    // BURSA's three edges, and none of SOFIA's.
+    expect(container.querySelectorAll('.network-map__edge.is-default')).toHaveLength(3)
+    expect(container.querySelectorAll('.network-map__edge')).toHaveLength(6)
+  })
+
+  it('traces a node focused from the keyboard until it loses focus', () => {
+    const { container } = renderMap()
+    const box = screen.getByText('SOFIA').closest('g') as SVGGElement
+    const active = () => container.querySelectorAll('.network-map__edge.is-active')
+
+    fireEvent.focus(box)
+    expect(active()).toHaveLength(3)
+    fireEvent.blur(box)
+    expect(active()).toHaveLength(0)
+  })
+
+  it('stays traceable but not actionable without a select handler', () => {
+    const { container } = renderMap()
+    const box = screen.getByText('BURSA').closest('g') as SVGGElement
+    fireEvent.click(box)
+    fireEvent.keyDown(box, { key: ' ' })
+    expect(container.querySelector('[role="button"]')).toBeNull()
+  })
+
+  it('traces a hop no node routes over live through the node that holds it', () => {
+    const { container } = renderMap({
+      entries: [
+        { node_id: 1, node_name: 'BURSA', as_path: [9121, 15169], best: true },
+        { node_id: 1, node_name: 'BURSA', as_path: [6939, 15169] },
+      ],
+    })
+    fireEvent.mouseEnter(screen.getByText('AS6939').closest('g') as SVGGElement)
+    expect(container.querySelectorAll('.network-map__edge.is-active')).toHaveLength(2)
+  })
+
+  it('falls back to the country code when the operator name is unknown', () => {
+    const { container } = renderMap({
+      enriched: [{ asn: 15169, org_name: '', short_name: '', country_code: 'US', flag_emoji: '' }],
+    })
+    expect(container.querySelector('.network-map__sub')?.textContent).toBe('US')
+    expect(container.querySelector('image')?.getAttribute('href')).toContain('/us.png')
+  })
+})
+
+describe('NetworkMap sizing', () => {
+  let resize: ((width: number) => void) | undefined
+  const disconnect = vi.fn()
+
+  beforeEach(() => {
+    resize = undefined
+    disconnect.mockClear()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+        resize = width => act(() => callback([{ contentRect: { width } }]))
+      }
+      observe() {}
+      disconnect = disconnect
+    })
+  })
+
+  const svgWidth = (container: HTMLElement) => Number(container.querySelector('svg')?.getAttribute('width'))
+
+  it('never scales past full size, and shrinks to fit a narrower panel', () => {
+    const { container, unmount } = renderMap()
+    const full = svgWidth(container)
+    resize!(5000)
+    expect(svgWidth(container)).toBe(full)
+    resize!(530)
+    expect(svgWidth(container)).toBeLessThanOrEqual(530)
+    unmount()
+    expect(disconnect).toHaveBeenCalled()
+  })
+
+  it('stops shrinking while the labels are still legible', () => {
+    const { container } = renderMap()
+    resize!(10)
+    const natural = Number(container.querySelector('svg')!.getAttribute('viewBox')!.split(' ')[2])
+    expect(svgWidth(container)).toBeCloseTo(natural * 0.4)
+  })
+
+  it('measures the panel even when the paths arrive after it mounted', () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    const { container, rerender } = renderMap({ entries: [] })
+    rerender(<NetworkMap entries={entries} enriched={[]} />)
+    expect(svgWidth(container)).toBeLessThanOrEqual(300)
+    expect(resize).toBeDefined()
+  })
+
+  it('uses the first measurement where ResizeObserver is missing', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    const { container } = renderMap()
+    expect(svgWidth(container)).toBeLessThanOrEqual(300)
   })
 })

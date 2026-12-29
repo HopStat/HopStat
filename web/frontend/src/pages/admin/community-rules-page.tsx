@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { PageHeader } from '@/components/ui/page-header'
+import { QueryErrorAlert } from '@/components/results/query-error-alert'
 import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
 import { useI18n } from '@/contexts/i18n-context'
@@ -26,8 +27,13 @@ export function CommunityRulesPage() {
   const [editRule, setEditRule] = useState<CommunityRule | null>(null)
   const [form, setForm] = useState({ community: '', severity: 'info' as string, message_i18n: '', node_id: allNodesValue, active: true })
 
+  const [loadError, setLoadError] = useState('')
+
   const load = () => {
-    api.get<CommunityRule[]>('/admin/community-rules').then(setRules).catch(() => {})
+    api.get<CommunityRule[]>('/admin/community-rules').then(list => {
+      setRules(list)
+      setLoadError('')
+    }).catch((err: Error) => setLoadError(err.message))
     api.get<Node[]>('/admin/nodes').then(setNodes).catch(() => {})
   }
   useEffect(() => { load() }, [])
@@ -50,6 +56,7 @@ export function CommunityRulesPage() {
       const scoped = form.node_id !== allNodesValue
       const body = {
         ...form,
+        community: form.community.trim(),
         scope: scoped ? 'node' : 'global',
         node_id: scoped ? Number(form.node_id) : null,
       }
@@ -58,7 +65,7 @@ export function CommunityRulesPage() {
       setDialogOpen(false)
       load()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Save failed')
+      alert(err instanceof Error ? err.message : t('admin.error'))
     } finally {
       setSaving(false)
     }
@@ -66,13 +73,21 @@ export function CommunityRulesPage() {
 
   async function handleDelete(id: number) {
     if (!confirm(t('admin.delete_rule_confirm'))) return
-    await api.delete(`/admin/community-rules/${id}`)
-    load()
+    try {
+      await api.delete(`/admin/community-rules/${id}`)
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
   }
 
   async function handleToggle(id: number) {
-    await api.patch(`/admin/community-rules/${id}/toggle`)
-    load()
+    try {
+      await api.patch(`/admin/community-rules/${id}/toggle`)
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
   }
 
   return (
@@ -80,6 +95,7 @@ export function CommunityRulesPage() {
       <PageHeader title={t('admin.community_rules')}>
         <Button onClick={openCreate}><Plus className="w-4 h-4 mr-1" /> {t('admin.add_rule')}</Button>
       </PageHeader>
+      {loadError && <QueryErrorAlert message={loadError} className="mb-4" />}
       <AdminPanel padded={false}>
         <div className="admin-table-wrap">
       <Table containerClassName="admin-table-inner">

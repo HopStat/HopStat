@@ -82,7 +82,11 @@ export function resolveInitialLocale(active: Locale[]): Locale {
 
 export function persistLocale(locale: Locale) {
   if (typeof window === 'undefined') return
-  localStorage.setItem(STORAGE_KEY, locale)
+  try {
+    localStorage.setItem(STORAGE_KEY, locale)
+  } catch {
+    // storage unavailable; the language still changes for this visit
+  }
 }
 
 function bootstrapLocale(): Locale {

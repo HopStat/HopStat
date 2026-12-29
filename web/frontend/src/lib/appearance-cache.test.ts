@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  cachedSiteSettings,
   APPEARANCE_CACHE_KEY,
   APPEARANCE_CACHE_VERSION,
   getInitialTheme,
@@ -164,5 +165,22 @@ describe('saving appearance survives a Web Storage that throws', () => {
     expect(raw).not.toBeNull()
     expect(JSON.parse(raw as string).version).toBe(APPEARANCE_CACHE_VERSION)
     expect(JSON.parse(raw as string).header_color).toBe(cache.header_color)
+  })
+})
+
+describe('cached site settings', () => {
+  it('returns what was saved, with defaults for blank values', () => {
+    expect(cachedSiteSettings()).toEqual({})
+    saveAppearanceCache({ header_color: 'not a colour', site_name: '  ' }, 'light')
+    expect(cachedSiteSettings()).toEqual({ header_color: '#1e293b', site_name: 'Looking Glass', site_description: '' })
+  })
+
+  it('follows the system theme when none is stored', () => {
+    localStorage.removeItem(THEME_STORAGE_KEY)
+    const media = vi.spyOn(window, 'matchMedia')
+    media.mockReturnValue({ matches: true } as MediaQueryList)
+    expect(getInitialTheme()).toBe('dark')
+    media.mockReturnValue({ matches: false } as MediaQueryList)
+    expect(getInitialTheme()).toBe('light')
   })
 })

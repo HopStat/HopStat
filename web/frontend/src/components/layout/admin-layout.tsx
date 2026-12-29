@@ -72,6 +72,7 @@ export function AdminLayout() {
               variant="ghost"
               size="icon"
               className="admin-sidebar__brand-close lg:hidden rounded-md h-8 w-8"
+              aria-label={t('nav.close')}
               onClick={() => setSidebarOpen(false)}
             >
               <X className="w-4 h-4" />
@@ -115,6 +116,7 @@ export function AdminLayout() {
               variant="ghost"
               size="icon"
               className="lg:hidden rounded-md h-8 w-8"
+              aria-label={t('nav.open_menu')}
               onClick={() => setSidebarOpen(true)}
             >
               <Menu className="w-4 h-4" />
@@ -126,7 +128,7 @@ export function AdminLayout() {
                 <span>{t('nav.open_site')}</span>
               </a>
               <LocaleSwitcher variant="admin" />
-              <Button variant="ghost" size="icon" className="rounded-md h-8 w-8" onClick={toggleTheme}>
+              <Button variant="ghost" size="icon" className="rounded-md h-8 w-8" aria-label={t('nav.toggle_theme')} onClick={toggleTheme}>
                 {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
               </Button>
             </div>

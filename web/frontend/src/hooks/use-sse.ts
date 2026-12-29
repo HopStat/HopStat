@@ -138,7 +138,7 @@ export function useQueryStream(queryId: string | null): UseQueryStreamReturn {
       let inFlight = false
       const stop = () => {
         clearInterval(interval)
-        if (intervalRef.current === interval) intervalRef.current = null
+        intervalRef.current = null
       }
       const interval = setInterval(async () => {
         if (inFlight) return

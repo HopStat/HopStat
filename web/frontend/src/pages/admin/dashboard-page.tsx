@@ -13,10 +13,9 @@ import { formatMemoryDetail, formatCpuDetail, resourceLevelLabel } from '@/lib/r
 import type { Node, AuditEntry, GeoIPStatus, BGPNeighbor, SystemStatus } from '@/types/domain'
 import { commandBadgeLabel, formatAuditParams } from '@/lib/audit-params'
 
-function formatGeoDate(iso: string, locale: string, style: 'short' | 'medium' = 'medium'): string {
-  if (!iso) return '—'
+function formatGeoDate(iso: string, locale: string): string {
   try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: style, timeStyle: 'short' }).format(new Date(iso))
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
   } catch {
     return iso
   }
@@ -24,8 +23,6 @@ function formatGeoDate(iso: string, locale: string, style: 'short' | 'medium' = 
 
 function BGPStatCard({ neighbors }: { neighbors: BGPNeighbor[] }) {
   const { t } = useI18n()
-
-  if (neighbors.length === 0) return null
 
   const established = neighbors.filter(n => n.status === 'established')
   const connected = established.length
@@ -63,10 +60,8 @@ function BGPStatCard({ neighbors }: { neighbors: BGPNeighbor[] }) {
   )
 }
 
-function GeoIPStatCard({ status }: { status: GeoIPStatus | null }) {
+function GeoIPStatCard({ status }: { status: GeoIPStatus }) {
   const { t, locale } = useI18n()
-
-  if (!status?.configured) return null
 
   const lastDL = status.last_download
   const iconClass = status.enabled ? 'text-success-on-surface' : 'text-warning-on-surface'
@@ -178,7 +173,7 @@ function SystemResourcesPanel({ status, loading }: { status: SystemStatus | null
 
 export function DashboardPage() {
   const { t } = useI18n()
-  const [stats, setStats] = useState<{ nodesActive: number; nodesTotal: number; queriesTotal: number; queriesToday: number } | null>(null)
+  const [stats, setStats] = useState<{ nodesActive: number; nodesTotal: number; queriesTotal: number; queriesToday: number }>({ nodesActive: 0, nodesTotal: 0, queriesTotal: 0, queriesToday: 0 })
   const [recent, setRecent] = useState<AuditEntry[]>([])
   const [geoipStatus, setGeoipStatus] = useState<GeoIPStatus | null>(null)
   const [bgpNeighbors, setBgpNeighbors] = useState<BGPNeighbor[]>([])
@@ -209,8 +204,9 @@ export function DashboardPage() {
 
   useEffect(() => {
     Promise.all([
-      api.get<Node[]>('/admin/nodes'),
-      fetch('/api/v1/admin/audit?limit=10', { credentials: 'include' }).then(res => res.json()),
+      // Each part fails on its own, so one bad response does not zero the other cards.
+      api.get<Node[]>('/admin/nodes').catch(() => []),
+      fetch('/api/v1/admin/audit?limit=10', { credentials: 'include' }).then(res => res.json()).catch(() => ({})),
       api.get<GeoIPStatus>('/admin/geoip/status').catch(() => null),
       api.get<BGPNeighbor[]>('/admin/bgp-neighbors').catch(() => []),
     ]).then(([nodes, audit, geoip, neighbors]) => {
@@ -224,8 +220,9 @@ export function DashboardPage() {
       })
       setRecent(auditData)
       setGeoipStatus(geoip)
-      setBgpNeighbors(neighbors ?? [])
-    }).catch(() => {}).finally(() => setLoading(false))
+      setBgpNeighbors(neighbors)
+      setLoading(false)
+    })
   }, [])
 
   if (loading) {
@@ -247,7 +244,7 @@ export function DashboardPage() {
       <PageHeader title={t('admin.dashboard')} />
 
       <div className="admin-stat-grid">
-        {Boolean(geoipStatus?.configured) && <GeoIPStatCard status={geoipStatus} />}
+        {geoipStatus?.configured && <GeoIPStatCard status={geoipStatus} />}
         {bgpNeighbors.length > 0 && <BGPStatCard neighbors={bgpNeighbors} />}
 
         <Link to="/admin/audit" className="block h-full">
@@ -258,12 +255,12 @@ export function DashboardPage() {
             <div className="min-w-0">
               <div className="admin-stat-card__label">{t('admin.queries')}</div>
               <div className="admin-stat-card__value font-data">
-                {stats?.queriesToday ?? 0}/{stats?.queriesTotal ?? 0}
+                {stats.queriesToday}/{stats.queriesTotal}
               </div>
               <div className="admin-stat-card__meta">
                 {t('admin.queries_hint')
-                  .replace('{today}', String(stats?.queriesToday ?? 0))
-                  .replace('{total}', String(stats?.queriesTotal ?? 0))}
+                  .replace('{today}', String(stats.queriesToday))
+                  .replace('{total}', String(stats.queriesTotal))}
               </div>
             </div>
           </div>
@@ -277,7 +274,7 @@ export function DashboardPage() {
             <div className="min-w-0">
               <div className="admin-stat-card__label">{t('admin.nodes')}</div>
               <div className="admin-stat-card__value font-data">
-                {stats?.nodesActive ?? 0}/{stats?.nodesTotal ?? 0}
+                {stats.nodesActive}/{stats.nodesTotal}
               </div>
             </div>
           </div>

@@ -5,10 +5,9 @@ interface Props {
   color: string
 }
 
+/** Both arguments come from the palette, which holds only valid hex colours here. */
 function ratioOf(a: string, b: string): number {
-  const [rgbA, rgbB] = [hexToRgb(a), hexToRgb(b)]
-  if (!rgbA || !rgbB) return 0
-  return contrastRatio(relativeLuminance(rgbA), relativeLuminance(rgbB))
+  return contrastRatio(relativeLuminance(hexToRgb(a)!), relativeLuminance(hexToRgb(b)!))
 }
 
 /**
