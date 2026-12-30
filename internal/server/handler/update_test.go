@@ -60,6 +60,7 @@ func TestUpdateStatus_Error(t *testing.T) {
 }
 
 func TestUpdateApply_StatusError(t *testing.T) {
+	runUpdateInline(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -77,7 +78,17 @@ func TestUpdateApply_StatusError(t *testing.T) {
 	}
 }
 
+// runUpdateInline runs an accepted update inside the request. In the background, where a
+// self-update is available, it would outlive the test and race with the next one's hooks.
+func runUpdateInline(t *testing.T) {
+	t.Helper()
+	async, delay := updateApplyAsync, updateApplyDelay
+	updateApplyAsync, updateApplyDelay = func(fn func()) { fn() }, func() {}
+	t.Cleanup(func() { updateApplyAsync, updateApplyDelay = async, delay })
+}
+
 func TestUpdateApply_Accepted(t *testing.T) {
+	runUpdateInline(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"tag_name": "v2.0.0",

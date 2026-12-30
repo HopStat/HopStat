@@ -307,6 +307,7 @@ func TestUpdateApply_SelfUpdateDisabledOrAccepted(t *testing.T) {
 
 	upd := updater.New("HopStat/HopStat", "v1.0.0", true)
 	upd.SetReleaseAPIURL(srv.URL)
+	runUpdateInline(t)
 	c, w := setupAdminContext(nil, http.MethodPost, "/admin/update/apply", "", 1)
 	UpdateApply(upd)(c)
 	if w.Code != http.StatusAccepted && w.Code != http.StatusBadRequest {

@@ -2320,6 +2320,12 @@ func TestUpdateApply_NativeHookBodies(t *testing.T) {
 	updateApplyBlocked = func(*updater.Status) (bool, string) { return false, "" }
 	t.Cleanup(func() { updateApplyBlocked = prevBlocked })
 
+	// The native hook still starts the goroutine; the test only learns when it is done.
+	done := make(chan struct{})
+	native := updateApplyAsync
+	updateApplyAsync = func(fn func()) { native(func() { defer close(done); fn() }) }
+	t.Cleanup(func() { updateApplyAsync = native })
+
 	upd := updater.New("HopStat/HopStat", "v1.0.0", true)
 	upd.SetReleaseAPIURL(srv.URL)
 	c, w := setupAdminContext(nil, http.MethodPost, "/admin/update/apply", "", 1)
@@ -2327,7 +2333,7 @@ func TestUpdateApply_NativeHookBodies(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("status = %d", w.Code)
 	}
-	time.Sleep(600 * time.Millisecond)
+	<-done
 }
 
 func TestUpdateApplyBlockedDefaultFn(t *testing.T) {
