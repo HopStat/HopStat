@@ -55,6 +55,17 @@ func startTestManager(t *testing.T, cfg config.BGPConfig) (*SessionManager, cont
 	return mgr, ctx
 }
 
+// startUnwatchedManager returns a manager on a running BGP server that nothing watches for
+// peer events, so a session state set by a test is not overwritten by a late real event.
+func startUnwatchedManager(t *testing.T, cfg config.BGPConfig) (*SessionManager, context.Context) {
+	t.Helper()
+	running, ctx := startTestManager(t, cfg)
+	mgr := NewSessionManager(cfg)
+	mgr.bgpServer = running.bgpServer
+	mgr.globalAS = running.globalAS
+	return mgr, ctx
+}
+
 func freeListenPort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

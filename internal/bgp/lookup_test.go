@@ -174,7 +174,7 @@ func TestDualStackSessionStateIsPerAddress(t *testing.T) {
 }
 
 func TestPrefixCountSkipsCachingPartialResults(t *testing.T) {
-	mgr, ctx := startTestManager(t, config.BGPConfig{LocalAS: 65000, RouterID: "127.0.0.1"})
+	mgr, ctx := startUnwatchedManager(t, config.BGPConfig{LocalAS: 65000, RouterID: "127.0.0.1"})
 	mgr.mu.Lock()
 	mgr.neighbors[1] = &neighborEntry{neighbor: testNeighbor(1, 1, "10.0.0.1"), neighborIP: "10.0.0.1"}
 	mgr.states[1] = domain.BGPSessionEstablished
