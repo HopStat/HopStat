@@ -456,6 +456,21 @@ func TestUpdateNode_InvalidAgentURL(t *testing.T) {
 	}
 }
 
+func TestCreateCommunityRule_TrimsCommunity(t *testing.T) {
+	db := setupDB(t)
+	c, w := setupAdminContext(db, http.MethodPost, "/admin/community-rules", `{"community":" 1:2 ","active":true}`, 1)
+	CreateCommunityRule(db)(c)
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"community":"1:2"`) {
+		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
+	}
+
+	c, w = setupAdminContext(db, http.MethodPost, "/admin/community-rules", `{"community":"  ","active":true}`, 1)
+	CreateCommunityRule(db)(c)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("blank community status = %d", w.Code)
+	}
+}
+
 func TestCreateCommunityRule_DefaultSeverity(t *testing.T) {
 	db := setupDB(t)
 	body := `{"community":"1:2","message_i18n":"msg","active":true}`

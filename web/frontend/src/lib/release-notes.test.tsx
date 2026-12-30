@@ -52,3 +52,43 @@ describe('ReleaseNotesContent', () => {
     expect(screen.getByText('BGP fix')).toBeTruthy()
   })
 })
+
+describe('release note edge cases', () => {
+  it('renders every block type', () => {
+    const { container } = render(<ReleaseNotesContent markdown={'# Top\r\n### Small\n* **bold** and **open\n\nPlain'} />)
+    expect(screen.getByRole('heading', { level: 3, name: 'Top' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 4, name: 'Small' })).toBeTruthy()
+    expect(container.querySelector('li')?.innerHTML).toBe('<strong>bold</strong> and **open')
+    expect(container.querySelector('p')?.textContent).toBe('Plain')
+  })
+
+  it('leaves an unclosed bold marker as text', () => {
+    const { container } = render(<ReleaseNotesContent markdown="**open" />)
+    expect(container.textContent).toBe('**open')
+  })
+
+  it('shows notes that have only a title, or nothing', () => {
+    const { container, rerender } = render(<ReleaseNotesPanel markdown="# HopStat v2.2.0" />)
+    expect(container.textContent).toBe('HopStat v2.2.0')
+    rerender(<ReleaseNotesPanel markdown="" />)
+    expect(container.textContent).toBe('')
+    expect(formatReleaseVersion(' v ')).toBe('')
+  })
+
+  it('keeps everything after a rule inside one release', () => {
+    render(<ReleaseNotesPanel markdown={'# HopStat v2.2.0\n\nFirst\n\n---\n\nSecond'} releaseVersions={['2.2.0']} />)
+    expect(screen.getByText('First')).toBeTruthy()
+    expect(screen.getByText('Second')).toBeTruthy()
+  })
+
+  // The server lists every version but leaves out the ones without notes.
+  it('does not put the wrong version over a section when one has no notes', () => {
+    render(
+      <ReleaseNotesPanel
+        markdown={'# HopStat v2.1.65\n\nB\n\n---\n\n# HopStat v2.1.66\n\nC'}
+        releaseVersions={['2.1.64', '2.1.65', '2.1.66']}
+      />,
+    )
+    expect(screen.getAllByRole('heading').map(el => el.textContent)).toEqual(['HopStat v2.1.65', 'HopStat v2.1.66'])
+  })
+})

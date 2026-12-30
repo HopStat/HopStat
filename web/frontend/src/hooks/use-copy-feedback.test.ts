@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
-import { useCopyFeedback } from './use-copy-feedback'
+import { isTextSelectionClick, useCopyFeedback } from './use-copy-feedback'
 
 function setClipboard(value: unknown) {
   Object.defineProperty(navigator, 'clipboard', { value, configurable: true })
@@ -36,5 +36,34 @@ describe('useCopyFeedback', () => {
     await act(async () => { result.current.copy() })
 
     expect(result.current.copied).toBe(false)
+  })
+})
+
+describe('copy acknowledgement timing', () => {
+  it('restarts the two seconds when copying again', async () => {
+    vi.useFakeTimers()
+    setExecCommand(() => true)
+    const { result } = renderHook(() => useCopyFeedback(() => 'report'))
+
+    await act(async () => { result.current.copy() })
+    act(() => { vi.advanceTimersByTime(1500) })
+    await act(async () => { result.current.copy() })
+    act(() => { vi.advanceTimersByTime(1500) })
+    expect(result.current.copied).toBe(true)
+
+    act(() => { vi.advanceTimersByTime(500) })
+    expect(result.current.copied).toBe(false)
+  })
+})
+
+describe('isTextSelectionClick', () => {
+  it('tells a finished text selection from a plain click', () => {
+    const selection = vi.spyOn(window, 'getSelection')
+    selection.mockReturnValue({ toString: () => ' 8.8.8.8 ' } as Selection)
+    expect(isTextSelectionClick()).toBe(true)
+    selection.mockReturnValue({ toString: () => ' ' } as Selection)
+    expect(isTextSelectionClick()).toBe(false)
+    selection.mockReturnValue(null)
+    expect(isTextSelectionClick()).toBe(false)
   })
 })

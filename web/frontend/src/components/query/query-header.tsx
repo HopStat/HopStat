@@ -1,8 +1,10 @@
 import { Sun, Moon } from 'lucide-react'
 import { InstallAppButton } from '@/components/query/install-app-button'
 import { LocaleSwitcher } from '@/components/query/locale-switcher'
+import { useMyIP } from '@/hooks/use-my-ip'
 import { VisitorBadge } from '@/components/query/visitor-badge'
 import { Button } from '@/components/ui/button'
+import { useI18n } from '@/contexts/i18n-context'
 import { useTheme } from '@/contexts/theme-context'
 import { cn } from '@/lib/utils'
 import type { AddressFamily } from '@/types/domain'
@@ -18,6 +20,9 @@ interface Props {
 
 export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute, onHomeClick, addressFamily }: Props) {
   const { theme, toggleTheme } = useTheme()
+  const { t } = useI18n()
+  // Read once here: the badge is rendered twice, for the desktop and the mobile layout.
+  const visitor = useMyIP()
   const hasLogo = Boolean(logoPath?.trim())
 
   const themeButton = (
@@ -25,6 +30,7 @@ export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute,
       variant="outline"
       size="icon"
       className="query-header__theme h-7 w-7 rounded-md shrink-0"
+      aria-label={t('nav.toggle_theme')}
       onClick={toggleTheme}
     >
       {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
@@ -74,10 +80,10 @@ export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute,
               </button>
             </h1>
 
-            <div className="query-header__line-row" aria-hidden="true">
-              <span className="query-header__rule-lead" />
+            <div className="query-header__line-row">
+              <span className="query-header__rule-lead" aria-hidden="true" />
               <div className="query-header__line-end">
-                <VisitorBadge onTraceroute={onTraceroute} addressFamily={addressFamily} className="query-header__rule-ip shrink-0" />
+                <VisitorBadge info={visitor} onTraceroute={onTraceroute} addressFamily={addressFamily} className="query-header__rule-ip shrink-0" />
                 <div className="query-header__toolbar query-header__toolbar--desktop">
                   {headerToolbar}
                 </div>
@@ -101,7 +107,7 @@ export function QueryHeader({ siteName, siteDescription, logoPath, onTraceroute,
         </div>
 
         <div className="query-header__visitor-mobile">
-          <VisitorBadge onTraceroute={onTraceroute} addressFamily={addressFamily} className="max-w-full" />
+          <VisitorBadge info={visitor} onTraceroute={onTraceroute} addressFamily={addressFamily} className="max-w-full" />
         </div>
       </div>
     </header>

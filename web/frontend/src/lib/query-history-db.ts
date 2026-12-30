@@ -63,7 +63,9 @@ function runTransaction<T>(
           db.close()
           resolve(result)
         }
-        tx.onerror = () => {
+        // Fires after a failed request and also when the commit itself fails (quota), which
+        // raises no error event; without it the caller would wait forever.
+        tx.onabort = () => {
           db.close()
           reject(tx.error ?? new Error('indexedDB transaction failed'))
         }

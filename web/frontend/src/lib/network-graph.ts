@@ -240,7 +240,7 @@ function layerVertices(keys: string[], edges: Map<string, Set<string>>): Map<str
   }
   for (const [from, tos] of edges) {
     for (const to of tos) {
-      outDegree.set(from, (outDegree.get(from) ?? 0) + 1)
+      outDegree.set(from, outDegree.get(from)! + 1)
       incoming.get(to)?.push(from)
     }
   }
@@ -249,7 +249,7 @@ function layerVertices(keys: string[], edges: Map<string, Set<string>>): Map<str
   const layer = new Map<string, number>()
   const queue: string[] = []
   for (const key of keys) {
-    if ((outDegree.get(key) ?? 0) === 0) {
+    if (outDegree.get(key) === 0) {
       layer.set(key, 0)
       queue.push(key)
     }
@@ -257,9 +257,9 @@ function layerVertices(keys: string[], edges: Map<string, Set<string>>): Map<str
   const remaining = new Map(outDegree)
   while (queue.length > 0) {
     const key = queue.shift() as string
-    for (const from of incoming.get(key) ?? []) {
-      layer.set(from, Math.max(layer.get(from) ?? 0, (layer.get(key) ?? 0) + 1))
-      const left = (remaining.get(from) ?? 0) - 1
+    for (const from of incoming.get(key)!) {
+      layer.set(from, Math.max(layer.get(from) ?? 0, layer.get(key)! + 1))
+      const left = remaining.get(from)! - 1
       remaining.set(from, left)
       if (left === 0) queue.push(from)
     }
@@ -439,11 +439,11 @@ export function buildNetworkGraph(
 
   const keys = [...vertices.keys()]
   const layer = layerVertices(keys, edgeTargets)
-  const maxLayer = Math.max(...keys.map(key => layer.get(key) ?? 0))
+  const maxLayer = Math.max(...layer.values())
 
   // Node boxes are pinned to column 0 so the diagram reads as a fan-in.
   for (const vertex of vertices.values()) {
-    vertex.col = vertex.kind === 'node' ? 0 : Math.min(maxLayer - (layer.get(vertex.key) ?? 0), MAX_COLS)
+    vertex.col = vertex.kind === 'node' ? 0 : Math.min(maxLayer - layer.get(vertex.key)!, MAX_COLS)
     if (vertex.kind === 'as' && vertex.col < 1) vertex.col = 1
   }
 
@@ -462,13 +462,13 @@ export function buildNetworkGraph(
   let maxRow = 0
   for (const [col, list] of byColumn) {
     if (col === 0) {
-      list.forEach(vertex => { vertex.row = nodeRow.get(vertex.nodeId ?? -1) ?? 0 })
+      list.forEach(vertex => { vertex.row = nodeRow.get(vertex.nodeId!)! })
     } else {
       const barycenter = (vertex: GraphVertex) => {
-        const rows = vertex.nodeIds.map(id => nodeRow.get(id) ?? 0)
-        return rows.reduce((sum, row) => sum + row, 0) / (rows.length || 1)
+        const rows = vertex.nodeIds.map(id => nodeRow.get(id)!)
+        return rows.reduce((sum, row) => sum + row, 0) / rows.length
       }
-      list.sort((a, b) => barycenter(a) - barycenter(b) || (a.asn ?? 0) - (b.asn ?? 0))
+      list.sort((a, b) => barycenter(a) - barycenter(b) || a.asn! - b.asn!)
       // Sit each hop level with the nodes that use it rather than packing from the top:
       // a hop every node crosses lands centred on the fan, one only the last node reaches
       // belongs down beside it. Rows are fractional for that reason; collisions push down
@@ -491,13 +491,13 @@ export function buildNetworkGraph(
     let moved = false
     for (const col of columns) {
       const crossing = skipping.flatMap(edge => {
-        const from = vertices.get(edge.from)
-        const to = vertices.get(edge.to)
-        return from && to && from.col < col && col < to.col ? [{ from, to }] : []
+        const from = vertices.get(edge.from)!
+        const to = vertices.get(edge.to)!
+        return from.col < col && col < to.col ? [{ from, to }] : []
       })
       if (crossing.length === 0) continue
       let nextFree = 0
-      for (const vertex of [...(byColumn.get(col) ?? [])].sort((a, b) => a.row - b.row)) {
+      for (const vertex of [...byColumn.get(col)!].sort((a, b) => a.row - b.row)) {
         let row = Math.max(vertex.row, nextFree)
         for (let tries = 0; tries < 4 * MAX_NODES && crossing.some(e => edgeCrossesBox(e.from, e.to, col, row, layout, vertical)); tries++) {
           row += 0.5
@@ -537,9 +537,8 @@ export function buildNetworkGraph(
     [...vertices.values()].some(v => v.col > from.col && v.col < to.col && Math.abs(v.row - from.row) < band)
 
   for (const edge of edges.values()) {
-    const from = vertices.get(edge.from)
-    const to = vertices.get(edge.to)
-    if (!from || !to) continue
+    const from = vertices.get(edge.from)!
+    const to = vertices.get(edge.to)!
     const blocked = from.row === to.row && blockedBetween(from, to)
     edge.d = vertical
       ? verticalEdgePath(from, to, layout, blocked)

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ResultBGP } from './result-bgp'
-import type { ASInfo, BGPResult } from '@/types/domain'
+import type { ASInfo, BGPResult, BGPRoute, CommunityRule } from '@/types/domain'
 import '@/globals.css'
 
 vi.mock('@/contexts/i18n-context', () => ({
@@ -235,5 +235,75 @@ describe('ResultBGP copy control', () => {
   it('stays inert without a copy source', () => {
     const { container } = render(<ResultBGP result={result} enriched={[]} />)
     expect(container.querySelector('.result-bgp-copyable__actions')).toBeNull()
+  })
+})
+
+describe('ResultBGP columns', () => {
+  const base = result185.routes[0]
+  const headers = () => [...document.querySelectorAll('thead th')].map(th => th.textContent)
+  const rows = () => [...document.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => td.textContent))
+  const cards = () => [...document.querySelectorAll('.result-table-frame.md\\:hidden > div')].map(el => el.textContent)
+
+  it('renders nothing without routes', () => {
+    const { container } = render(<ResultBGP result={{ raw: '', routes: null as unknown as BGPRoute[] }} enriched={[]} />)
+    expect(container.innerHTML).toBe('')
+  })
+
+  it('puts the best route first and compares nodes and metrics', () => {
+    render(
+      <ResultBGP
+        enriched={[]}
+        result={{
+          raw: '',
+          routes: [
+            { ...base, best: undefined, via_default_route: false, prefix: '10.0.0.0/8', node_name: 'SOFIA', as_path: [2], local_pref: 100, med: 5, age: '2d' },
+            { ...base, best: true, via_default_route: false, prefix: '10.1.0.0/16', node_name: 'BURSA', as_path: [1], local_pref: 200, med: undefined as unknown as number, age: '' },
+            { ...base, best: undefined, via_default_route: false, prefix: '', node_name: '', as_path: [], local_pref: 100, med: 5, age: '1d' },
+          ],
+        }}
+      />,
+    )
+    expect(headers()).toEqual(['Best', 'result.node', 'Age', 'Prefix', 'AS Path', 'Local Pref', 'MED'])
+    expect(rows()).toEqual([
+      ['', 'BURSA', '—', '10.1.0.0/16', 'AS1', '200', '—'],
+      ['', 'SOFIA', '2d', '10.0.0.0/8', 'AS2', '100', '5'],
+      ['', '—', '1d', '—', '—', '100', '5'],
+    ])
+    expect(screen.getAllByLabelText('Active route')).toHaveLength(1)
+    expect(cards()).toEqual([
+      '10.1.0.0/16BURSAAS1Local Pref 200 · MED —',
+      '10.0.0.0/8SOFIAAS2Local Pref 100 · MED 5',
+      '—Local Pref 100 · MED 5',
+    ])
+  })
+
+  it('leaves out metrics that are the same on every route', () => {
+    render(<ResultBGP enriched={[]} result={{ raw: '', routes: [
+      { ...base, via_default_route: false, local_pref: 100 },
+      { ...base, via_default_route: false, local_pref: 100, best: undefined },
+    ] }} />)
+    expect(headers()).toEqual(['Best', 'Age', 'Prefix', 'AS Path'])
+  })
+
+  it('shows one metric without the other', () => {
+    render(<ResultBGP enriched={[]} result={{ raw: '', routes: [{ ...base, via_default_route: false, med: 7 }] }} />)
+    expect(headers()).toEqual(['Best', 'Age', 'Prefix', 'AS Path', 'MED'])
+    expect(cards()).toEqual(['185.203.171.1/32MED 7'])
+  })
+
+  it('shows communities and matched rules, tolerating routes that carry neither', () => {
+    const rule: CommunityRule = {
+      id: 1, community: '65000:9', severity: 'info', message_i18n: 'Matched', scope: '', node_id: null,
+      active: true, created_at: '', updated_at: '',
+    }
+    render(<ResultBGP enriched={[]} result={{ raw: '', routes: [
+      { ...base, via_default_route: false, communities: ['65000:1'] },
+      { ...base, via_default_route: false, best: undefined, communities: null as unknown as string[], matched_rules: [rule] },
+      { ...base, via_default_route: false, best: undefined, as_path: null as unknown as number[], communities: null as unknown as string[] },
+    ] }} />)
+    expect(rows().map(row => row.at(-1))).toEqual(['65000:1', '65000:9', ''])
+    // The narrow layout has no column header, so it labels the badges itself.
+    expect(cards()[0]).toContain('COMMUNITIES65000:1')
+    expect(cards()[2]).toBe('185.203.171.1/32')
   })
 })

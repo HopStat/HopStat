@@ -51,7 +51,7 @@ export function WhatsNewDialog({
   const fromVersion = formatVersion(currentVersion || '')
   const toVersion = formatVersion(version || '')
   const showVersionPath = Boolean(fromVersion && toVersion && fromVersion !== toVersion)
-  const hasNotes = Boolean(releaseNotes?.trim())
+  const versionCount = releaseVersions?.length ?? 0
   const showUpdateAction = updateAvailable && selfUpdateEnabled
 
   function handleOpenChange(next: boolean) {
@@ -82,16 +82,16 @@ export function WhatsNewDialog({
               </div>
             </DialogDescription>
           ) : null}
-          {(releaseVersions?.length ?? 0) > 1 ? (
+          {versionCount > 1 ? (
             <p className="text-xs text-muted-foreground">
-              {t('admin.whats_new_versions').replace('{{count}}', String(releaseVersions?.length ?? 0))}
+              {t('admin.whats_new_versions').replace('{{count}}', String(versionCount))}
             </p>
           ) : null}
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-3">
-          {hasNotes ? (
-            <ReleaseNotesPanel markdown={releaseNotes ?? ''} releaseVersions={releaseVersions} />
+          {releaseNotes?.trim() ? (
+            <ReleaseNotesPanel markdown={releaseNotes} releaseVersions={releaseVersions} />
           ) : (
             <p lang="en" className="text-sm text-muted-foreground">
               {t('admin.whats_new_empty')}

@@ -168,16 +168,15 @@ export class TurnstileSession {
     }
     if (this.token) return Promise.resolve(this.token)
     return new Promise((resolve, reject) => {
-      let onToken: Waiter = () => {}
-      const timer = setTimeout(() => {
-        this.waiters = this.waiters.filter(waiter => waiter !== onToken)
-        reject(new Error('turnstile timeout'))
-      }, timeoutMs)
-      onToken = token => {
+      const onToken: Waiter = token => {
         clearTimeout(timer)
         if (!token) reject(new Error('turnstile failed'))
         else resolve(token)
       }
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter(waiter => waiter !== onToken)
+        reject(new Error('turnstile timeout'))
+      }, timeoutMs)
       this.waiters.push(onToken)
     })
   }

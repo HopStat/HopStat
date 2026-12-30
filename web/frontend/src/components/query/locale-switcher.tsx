@@ -10,7 +10,7 @@ const headerTriggerClass =
   'locale-switcher__select h-7 w-[3.25rem] shrink-0 gap-0.5 rounded-md border px-2 py-0 text-xs font-semibold tracking-wide shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0 [&>span]:line-clamp-none [&>svg]:h-3 [&>svg]:w-3 [&>svg]:opacity-70'
 
 export function LocaleSwitcher({ variant = 'header' }: Props = {}) {
-  const { locale, activeLocales, setLocale } = useI18n()
+  const { locale, activeLocales, setLocale, t } = useI18n()
 
   if (activeLocales.length <= 1) return null
 
@@ -20,7 +20,7 @@ export function LocaleSwitcher({ variant = 'header' }: Props = {}) {
     return (
       <div className="locale-switcher relative inline-flex items-center">
         <Select value={locale} onValueChange={value => setLocale(value as Locale)}>
-          <SelectTrigger className={headerTriggerClass} aria-label="Language">
+          <SelectTrigger className={headerTriggerClass} aria-label={t('nav.language')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent
@@ -43,6 +43,7 @@ export function LocaleSwitcher({ variant = 'header' }: Props = {}) {
   return (
     <div className="locale-switcher relative inline-flex items-center">
       <select
+        aria-label={t('nav.language')}
         value={locale}
         onChange={e => setLocale(e.target.value as Locale)}
         className="h-8 appearance-none cursor-pointer rounded-md border border-border bg-muted/60 pl-2.5 pr-7 text-[11px] sm:text-xs font-semibold tracking-wide text-foreground transition-colors focus:outline-none focus:ring-2 focus:ring-ring/30 hover:bg-accent"

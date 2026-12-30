@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useI18n } from '@/contexts/i18n-context'
 import { buildNetworkGraph, fitCaption, isBackupFor, isLivePath, pathNodePrefix, SUB_ADVANCE, type GraphVertex } from '@/lib/network-graph'
 import type { ASInfo, NodeASPath } from '@/types/domain'
@@ -21,25 +21,20 @@ const MIN_SCALE = 0.4
 /** Below this the wide geometry no longer earns its extra width. */
 const COMPACT_BELOW = 520
 
-/** Tracks the usable width so the diagram can be scaled down to fit narrow screens. */
-function useAvailableWidth(): [React.RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement>(null)
+/** Tracks the usable width so the diagram can be scaled down to fit narrow screens. A ref
+ *  callback rather than a mount effect: the canvas only exists once there is a graph, which
+ *  can be after the component mounted. */
+function useAvailableWidth(): [React.RefCallback<HTMLDivElement>, number] {
   const [width, setWidth] = useState(0)
 
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
+  const ref = useCallback((el: HTMLDivElement) => {
     setWidth(el.clientWidth)
-  }, [])
-
-  useEffect(() => {
-    const el = ref.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(entries => {
-      setWidth(entries[0].contentRect.width)
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
+    const observer = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(entries => setWidth(entries[0].contentRect.width))
+    observer?.observe(el)
+    // Always returned: without a cleanup React would call this again with null on unmount.
+    return () => observer?.disconnect()
   }, [])
 
   return [ref, width]
@@ -86,7 +81,7 @@ export function NetworkMap({ entries, enriched, queriedNodeId, onNodeSelect }: P
 
   const nodeOrder = useMemo(() => {
     const order = new Map<number, number>()
-    graph?.vertices.filter(v => v.kind === 'node').forEach((v, i) => order.set(v.nodeId ?? -1, i))
+    graph?.vertices.filter(v => v.kind === 'node').forEach((v, i) => order.set(v.nodeId as number, i))
     return order
   }, [graph])
 
@@ -122,11 +117,10 @@ export function NetworkMap({ entries, enriched, queriedNodeId, onNodeSelect }: P
   // A shared hop keeps the node already in focus, so tracing a path hop by hop never jumps
   // to a sibling's route; elsewhere the first node routing over the hop live wins. When
   // both a node's live route and a fallback cross the hop, the live one is shown.
-  const hopTarget = (vertex: GraphVertex): HoverTarget | null => {
+  const hopTarget = (vertex: GraphVertex): HoverTarget => {
     const nodeId = activeNode !== null && vertex.nodeIds.includes(activeNode)
       ? activeNode
       : vertex.selectedFor[0] ?? vertex.nodeIds[0]
-    if (nodeId === undefined) return null
     const through = vertex.paths.filter(chain => chain.startsWith(pathNodePrefix(nodeId)))
     const live = through.filter(isLivePath)
     return { nodeId, paths: live.length > 0 ? live : through }
@@ -168,15 +162,15 @@ export function NetworkMap({ entries, enriched, queriedNodeId, onNodeSelect }: P
           <g>
             {graph.vertices.map(vertex => {
               const isNodeBox = vertex.kind === 'node'
-              const selectable = isNodeBox && onNodeSelect && vertex.nodeId !== undefined
+              const selectable = isNodeBox && onNodeSelect
               const run = () => { if (selectable) onNodeSelect(vertex.nodeId as number) }
               const trace = isNodeBox
                 ? {
                     tabIndex: 0,
                     role: selectable ? 'button' : undefined,
-                    onMouseEnter: () => setHovered(vertex.nodeId === undefined ? null : { nodeId: vertex.nodeId, paths: null }),
+                    onMouseEnter: () => setHovered({ nodeId: vertex.nodeId as number, paths: null }),
                     onMouseLeave: () => setHovered(null),
-                    onFocus: () => setHovered(vertex.nodeId === undefined ? null : { nodeId: vertex.nodeId, paths: null }),
+                    onFocus: () => setHovered({ nodeId: vertex.nodeId as number, paths: null }),
                     onBlur: () => setHovered(null),
                     onClick: run,
                     onKeyDown: (e: React.KeyboardEvent) => {
@@ -265,7 +259,7 @@ export function NetworkMap({ entries, enriched, queriedNodeId, onNodeSelect }: P
 
 /** Flattens one node's branch for the SVG description, so the map is readable without sight. */
 function describePath(graph: NonNullable<ReturnType<typeof buildNetworkGraph>>, node: GraphVertex): string {
-  const id = node.nodeId ?? -1
+  const id = node.nodeId as number
   return graph.vertices
     .filter(v => v.kind === 'as' && v.nodeIds.includes(id))
     .sort((a, b) => a.col - b.col)

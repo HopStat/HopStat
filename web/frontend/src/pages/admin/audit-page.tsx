@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { PageHeader } from '@/components/ui/page-header'
+import { QueryErrorAlert } from '@/components/results/query-error-alert'
 import { AdminPanel } from '@/components/admin/admin-panel'
 import { ClickableIP, GeoIPLookupDialog } from '@/components/admin/geoip-lookup-dialog'
 import { exportAuditCSV } from '@/lib/api-client'
@@ -18,9 +19,12 @@ export function AuditPage() {
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [geoipIp, setGeoipIp] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState('')
   const limit = 20
 
   useEffect(() => {
+    // A slow response for a page already left must not replace the current one.
+    let cancelled = false
     fetch(`/api/v1/admin/audit?limit=${limit}&page=${page - 1}`, {
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -31,11 +35,22 @@ export function AuditPage() {
         return res.json()
       })
       .then(json => {
+        if (cancelled) return
         setEntries(json.data ?? [])
         setTotal(json.meta?.total ?? 0)
+        setLoadError('')
       })
-      .catch(() => {})
+      .catch((err: Error) => { if (!cancelled) setLoadError(err.message) })
+    return () => { cancelled = true }
   }, [page])
+
+  async function handleExport() {
+    try {
+      await exportAuditCSV()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
+  }
 
   const totalPages = Math.ceil(total / limit)
 
@@ -44,11 +59,12 @@ export function AuditPage() {
       <GeoIPLookupDialog
         ip={geoipIp ?? ''}
         open={geoipIp !== null}
-        onOpenChange={open => { if (!open) setGeoipIp(null) }}
+        onOpenChange={() => setGeoipIp(null)}
       />
       <PageHeader title={t('admin.audit')}>
-        <Button variant="outline" onClick={exportAuditCSV}><Download className="w-4 h-4 mr-1" /> {t('admin.export_csv')}</Button>
+        <Button variant="outline" onClick={handleExport}><Download className="w-4 h-4 mr-1" /> {t('admin.export_csv')}</Button>
       </PageHeader>
+      {loadError && <QueryErrorAlert message={loadError} className="mb-4" />}
       <AdminPanel padded={false}>
         <div className="admin-table-wrap">
       <Table containerClassName="admin-table-inner">
@@ -93,7 +109,7 @@ export function AuditPage() {
             className="px-2"
             aria-label={t('admin.audit_prev')}
             disabled={page <= 1}
-            onClick={() => setPage(current => Math.max(1, current - 1))}
+            onClick={() => setPage(page - 1)}
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
@@ -110,7 +126,7 @@ export function AuditPage() {
             className="px-2"
             aria-label={t('admin.audit_next')}
             disabled={page >= totalPages}
-            onClick={() => setPage(current => Math.min(totalPages, current + 1))}
+            onClick={() => setPage(page + 1)}
           >
             <ChevronRight className="h-4 w-4" />
           </Button>

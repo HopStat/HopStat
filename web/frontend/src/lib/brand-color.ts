@@ -94,11 +94,9 @@ export function normalizeHex(hex: string | undefined | null): string | null {
 export function hexToHSL(hex: string): { h: number; s: number; l: number } | null {
   const normalized = normalizeHex(hex)
   if (!normalized) return null
-  const m = normalized.match(/^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i)
-  if (!m) return null
-  const r = parseInt(m[1], 16) / 255
-  const g = parseInt(m[2], 16) / 255
-  const b = parseInt(m[3], 16) / 255
+  const r = parseInt(normalized.slice(1, 3), 16) / 255
+  const g = parseInt(normalized.slice(3, 5), 16) / 255
+  const b = parseInt(normalized.slice(5, 7), 16) / 255
   const max = Math.max(r, g, b)
   const min = Math.min(r, g, b)
   let h = 0
@@ -179,8 +177,7 @@ export function contrastRatio(lumA: number, lumB: number): number {
 }
 
 function hexLuminance(hex: string): number {
-  const rgb = hexToRgb(hex)
-  return rgb ? relativeLuminance(rgb) : 0
+  return relativeLuminance(hexToRgb(hex)!)
 }
 
 /**
@@ -373,11 +370,6 @@ export function buildTerminalColors(h: number, s: number, theme: 'light' | 'dark
   }
 }
 
-export function isDarkBrandColor(hex: string): boolean {
-  const parsed = hexToHSL(hex || DEFAULT_BRAND)
-  return parsed != null && parsed.l <= DARK_BRAND_LIGHTNESS_THRESHOLD
-}
-
 /** Brand-tinted page surfaces for dark mode. */
 export function buildBrandDarkSurfaces(h: number, s: number, brand: string): BrandDarkSurfaces {
   const sat = DARK_NEUTRAL_SAT
@@ -491,7 +483,7 @@ function buildDarkModePalette(
 /** Derive header / query-area tones from the admin header_color value. */
 export function buildBrandPalette(hex: string | undefined, theme: 'light' | 'dark' = 'light'): BrandPalette {
   const brand = normalizeHex(hex) ?? DEFAULT_BRAND
-  const base = hexToHSL(brand) ?? hexToHSL(DEFAULT_BRAND)!
+  const base = hexToHSL(brand)!
   const isDarkBrand = base.l <= DARK_BRAND_LIGHTNESS_THRESHOLD
   const contrast = contrastTokens(brand, base.h, base.s, theme)
 

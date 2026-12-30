@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractAuditTarget, formatAuditParams } from './audit-params'
+import { commandBadgeLabel, extractAuditTarget, formatAuditParams } from './audit-params'
 
 describe('extractAuditTarget', () => {
   it('drops the extras from formatted params', () => {
@@ -23,5 +23,28 @@ describe('extractAuditTarget', () => {
 describe('formatAuditParams', () => {
   it('leaves formatted params intact', () => {
     expect(formatAuditParams('1.1.1.1 · count 10')).toBe('1.1.1.1 · count 10')
+  })
+})
+
+describe('audit params from older versions', () => {
+  it.each([
+    [undefined, '—', '—'],
+    ['{"Target":"9.9.9.9"}', '9.9.9.9', '9.9.9.9'],
+    ['{"ping_count":3}', '—', '{"ping_count":3}'],
+    ['{"target":"a.example","ping_count":3,"max_hops":20,"protocol":"icmp","size":64,"x":null,"y":" "}',
+      'a.example', 'a.example · count 3 · max hops 20 · icmp · size 64'],
+    ['{"target":"cut.example","ping', 'cut.example', 'cut.example'],
+    ['{broken', '{broken', '{broken'],
+  ])('reads %j', (raw, target, formatted) => {
+    expect(extractAuditTarget(raw)).toBe(target)
+    expect(formatAuditParams(raw)).toBe(formatted)
+  })
+})
+
+describe('commandBadgeLabel', () => {
+  it('falls back to the command name without a translation', () => {
+    const t = (key: string) => (key === 'cmd.ping' ? 'Ping' : key)
+    expect(commandBadgeLabel('ping', t)).toBe('Ping')
+    expect(commandBadgeLabel('mtr', t)).toBe('mtr')
   })
 })

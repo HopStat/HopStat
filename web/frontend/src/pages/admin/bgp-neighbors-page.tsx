@@ -46,7 +46,7 @@ function formatBGPStatusTitle(state: string, t: (key: string) => string): string
   const key = normBGPState(state)
   const labelKey = `admin.bgp_status_${key}`
   const translated = t(labelKey)
-  return translated !== labelKey ? translated : (state || 'idle')
+  return translated !== labelKey ? translated : state
 }
 
 const logLevelClass = (level: string): string => {
@@ -95,6 +95,7 @@ export function BGPNeighborsPage() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [loadError, setLoadError] = useState('')
   const [editItem, setEditItem] = useState<BGPNeighbor | null>(null)
   const [logsOpen, setLogsOpen] = useState(false)
   const [logsNeighbor, setLogsNeighbor] = useState<BGPNeighbor | null>(null)
@@ -116,7 +117,10 @@ export function BGPNeighborsPage() {
   const localAS = bgpConfig?.local_as ?? 0
 
   const load = () => {
-    api.get<BGPNeighbor[]>('/admin/bgp-neighbors').then(setNeighbors).catch(() => {})
+    api.get<BGPNeighbor[]>('/admin/bgp-neighbors').then(list => {
+      setNeighbors(list)
+      setLoadError('')
+    }).catch((err: Error) => setLoadError(err.message))
     api.get<Node[]>('/admin/nodes').then(setNodes).catch(() => {})
     api.get<BGPConfigSettings>('/admin/bgp/config').then(setBgpConfig).catch(() => setBgpConfig(null))
     api.get<SystemAddresses>('/admin/system/addresses').then(setSystemAddresses).catch(() => setSystemAddresses({ ipv4: [], ipv6: [] }))
@@ -133,7 +137,6 @@ export function BGPNeighborsPage() {
 
   const loadLogs = useCallback((neighborId: number) => {
     if (logsNeighborRef.current !== neighborId) return Promise.resolve()
-    setLogsLoading(true)
     return api.get<BGPLogEntry[]>(`/admin/bgp-neighbors/${neighborId}/logs?limit=200`)
       .then(entries => {
         if (logsNeighborRef.current === neighborId) setLogs(entries)
@@ -148,7 +151,7 @@ export function BGPNeighborsPage() {
 
   // Closes over the id rather than the neighbour object, so the 2s poll cannot keep
   // requesting logs for whichever neighbour was open when the interval was created.
-  const openLogsNeighborId = logsOpen ? logsNeighbor?.id ?? null : null
+  const openLogsNeighborId = logsOpen ? logsNeighbor?.id : undefined
 
   useEffect(() => {
     if (openLogsNeighborId == null) return
@@ -248,8 +251,13 @@ export function BGPNeighborsPage() {
 
   async function handleDelete(id: number) {
     if (!confirm(t('admin.bgp_delete_confirm'))) return
-    await api.delete(`/admin/bgp-neighbors/${id}`)
-    load()
+    setActionError('')
+    try {
+      await api.delete(`/admin/bgp-neighbors/${id}`)
+      load()
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t('admin.bgp_action_failed'))
+    }
   }
 
   async function handleStop(n: BGPNeighbor) {
@@ -295,6 +303,7 @@ export function BGPNeighborsPage() {
         </div>
       </PageHeader>
 
+      {loadError && <QueryErrorAlert message={loadError} className="mb-4" />}
       {actionError && !logsOpen && <QueryErrorAlert message={actionError} className="mb-4" />}
 
       {bgpConfig?.status === 'not_configured' && (
@@ -346,7 +355,7 @@ export function BGPNeighborsPage() {
               </TableCell>
               <TableCell className="admin-table--bgp__col-status admin-table--bgp__center">
                 <Badge
-                  variant={statusVariant(n.status)}
+                  variant={statusVariant(normBGPState(n.status))}
                   className="admin-table__status admin-table__status--compact font-data"
                   title={formatBGPStatusTitle(n.status, t)}
                 >
@@ -516,17 +525,17 @@ export function BGPNeighborsPage() {
           </div>
           {actionError && <QueryErrorAlert message={actionError} />}
           <DialogFooter className="gap-2 sm:justify-between">
-            <div className="flex gap-2">
-              {logsNeighbor && (
-                <>
+            {logsNeighbor && (
+              <>
+                <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => handleStop(logsNeighbor)}>{t('admin.bgp_stop')}</Button>
                   <Button variant="outline" size="sm" onClick={() => handleRestart(logsNeighbor)}>{t('admin.bgp_restart')}</Button>
-                </>
-              )}
-            </div>
-            <Button variant="outline" size="sm" onClick={() => logsNeighbor && loadLogs(logsNeighbor.id)}>
-              <RefreshCw className="w-4 h-4 mr-1" /> {t('admin.bgp_refresh')}
-            </Button>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => loadLogs(logsNeighbor.id)}>
+                  <RefreshCw className="w-4 h-4 mr-1" /> {t('admin.bgp_refresh')}
+                </Button>
+              </>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

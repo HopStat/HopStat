@@ -4,6 +4,7 @@ import { auditPageWindow } from './audit-pages'
 describe('auditPageWindow', () => {
   it('lists every page when there are at most ten', () => {
     expect(auditPageWindow(1, 0)).toEqual([])
+    expect(auditPageWindow(1, 1)).toEqual([1])
     expect(auditPageWindow(2, 10)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
   })
 

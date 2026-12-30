@@ -59,7 +59,7 @@ export function LoginPage() {
 
       <div className="admin-login-toolbar">
         <LocaleSwitcher variant="admin" />
-        <Button variant="outline" size="icon" className="h-8 w-8 rounded-md" onClick={toggleTheme}>
+        <Button variant="outline" size="icon" className="h-8 w-8 rounded-md" aria-label={t('nav.toggle_theme')} onClick={toggleTheme}>
           {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </Button>
       </div>

@@ -20,6 +20,15 @@ function formatApiError(error: unknown, fallback = 'Request failed'): string {
   return fallback
 }
 
+/** A proxy in front of the server answers 502/504 with an HTML or empty body. */
+async function readJson(res: Response) {
+  try {
+    return await res.json()
+  } catch {
+    throw new ApiError(`Request failed (HTTP ${res.status})`)
+  }
+}
+
 const defaultFetchOptions: RequestInit = {
   credentials: 'include',
 }
@@ -43,7 +52,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
 
   if (res.status === 204) return undefined as T
 
-  const data = await res.json()
+  const data = await readJson(res)
   if (!res.ok) {
     const code =
       data.error_code ??
@@ -78,8 +87,8 @@ export async function login(email: string, password: string): Promise<{ expires_
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   })
-  const data = await res.json()
-  if (!res.ok) throw new ApiError(data.error || 'Login failed', data.error_code)
+  const data = await readJson(res)
+  if (!res.ok) throw new ApiError(formatApiError(data.error, 'Login failed'), data.error_code)
   return data.data
 }
 

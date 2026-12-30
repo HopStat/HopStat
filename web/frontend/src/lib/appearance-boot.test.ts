@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runAppearanceBoot } from './appearance-boot'
-import { saveAppearanceCache, THEME_STORAGE_KEY } from './appearance-cache'
+import { cachedSiteSettings, saveAppearanceCache, THEME_STORAGE_KEY } from './appearance-cache'
 
 beforeEach(() => {
   localStorage.clear()
@@ -31,5 +31,60 @@ describe('runAppearanceBoot', () => {
     window.history.replaceState(null, '', '/sofia/ping/8.8.8.8')
     runAppearanceBoot()
     expect(document.title).toBe('Server title')
+  })
+})
+
+describe('booting without a cache', () => {
+  const brand = () => document.documentElement.style.getPropertyValue('--brand')
+  const open = vi.fn()
+
+  function serve(status: number, body: string) {
+    vi.stubGlobal('XMLHttpRequest', class {
+      status = status
+      responseText = body
+      open = open
+      send() {}
+    })
+  }
+
+  beforeEach(() => {
+    open.mockClear()
+    document.documentElement.removeAttribute('style')
+    delete window.__HOPSTAT_BOOTSTRAP__
+  })
+
+  it('names an unnamed site in the cache but leaves the title alone', () => {
+    window.__HOPSTAT_BOOTSTRAP__ = { header_color: '#112233' }
+    runAppearanceBoot()
+    expect(document.title).toBe('Server title')
+    expect(cachedSiteSettings()).toMatchObject({ header_color: '#112233', site_name: 'Looking Glass' })
+  })
+
+  it('asks the server when the page carries no settings', () => {
+    serve(200, JSON.stringify({ data: { header_color: '#445566', site_name: 'Remote LG', site_description: 'Text' } }))
+    runAppearanceBoot()
+    expect(open).toHaveBeenCalledWith('GET', '/api/v1/settings', false)
+    expect(brand()).toBe('#445566')
+    expect(document.title).toBe('Remote LG')
+    expect(cachedSiteSettings()).toEqual({ header_color: '#445566', site_name: 'Remote LG', site_description: 'Text' })
+  })
+
+  it('uses the default name when the server has none', () => {
+    serve(200, JSON.stringify({ data: { header_color: '#445566' } }))
+    runAppearanceBoot()
+    expect(cachedSiteSettings().site_name).toBe('Looking Glass')
+  })
+
+  it.each([
+    ['an error', 500, '{}'],
+    ['no connection', 0, ''],
+    ['a page that is not JSON', 200, '<html>'],
+    ['no data', 200, '{}'],
+    ['no colour', 200, '{"data":{}}'],
+  ])('keeps the stylesheet defaults on %s', (_case, status, body) => {
+    serve(status, body)
+    expect(() => runAppearanceBoot()).not.toThrow()
+    expect(brand()).toBe('')
+    expect(cachedSiteSettings()).toEqual({})
   })
 })

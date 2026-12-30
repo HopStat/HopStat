@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initInstallPrompt, installMode, isIOS, isStandalone, promptInstall } from '@/lib/install-prompt'
 
 function fakeWindow(opts: { ua: string; touch?: number; standalone?: boolean; displayStandalone?: boolean }) {
@@ -47,5 +47,55 @@ describe('install prompt detection', () => {
     await expect(promptInstall()).resolves.toBe(true)
     expect(prompt).toHaveBeenCalledOnce()
     expect(installMode(win)).toBe('none')
+  })
+})
+
+describe('install lifecycle', () => {
+  // The prompt lives in module state, so each test starts from a fresh copy.
+  let lib: typeof import('@/lib/install-prompt')
+  beforeEach(async () => {
+    vi.resetModules()
+    lib = await import('@/lib/install-prompt')
+  })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('has nothing to show before the browser offers it', async () => {
+    await expect(lib.promptInstall()).resolves.toBe(false)
+  })
+
+  it('tells subscribers when the app gets installed', () => {
+    const win = fakeWindow({ ua: IPHONE })
+    lib.initInstallPrompt(win)
+    const listener = vi.fn()
+    const stop = lib.subscribeInstall(listener)
+    win.dispatchEvent(new Event('appinstalled'))
+    expect(listener).toHaveBeenCalledOnce()
+    expect(lib.installMode(win)).toBe('none')
+
+    stop()
+    win.dispatchEvent(new Event('appinstalled'))
+    expect(listener).toHaveBeenCalledOnce()
+  })
+
+  it('registers the service worker in production only, and survives a refusal', async () => {
+    const register = vi.fn().mockRejectedValue(new Error('blocked'))
+    const withWorker = () => {
+      const win = fakeWindow({ ua: ANDROID })
+      Object.assign(win.navigator, { serviceWorker: { register } })
+      lib.initInstallPrompt(win)
+      win.dispatchEvent(new Event('load'))
+    }
+    withWorker()
+    expect(register).not.toHaveBeenCalled()
+
+    vi.stubEnv('PROD', true)
+    withWorker()
+    await Promise.resolve()
+    expect(register).toHaveBeenCalledWith('/sw.js')
+
+    const plain = fakeWindow({ ua: ANDROID })
+    lib.initInstallPrompt(plain)
+    expect(() => plain.dispatchEvent(new Event('load'))).not.toThrow()
+    expect(register).toHaveBeenCalledOnce()
   })
 })

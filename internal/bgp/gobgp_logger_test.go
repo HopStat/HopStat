@@ -201,7 +201,7 @@ func TestAddNeighborRecordsStateSince(t *testing.T) {
 }
 
 func TestLogStuckSessionsPassiveHint(t *testing.T) {
-	mgr, ctx := startTestManager(t, config.BGPConfig{LocalAS: 65000, RouterID: "127.0.0.1"})
+	mgr, ctx := startUnwatchedManager(t, config.BGPConfig{LocalAS: 65000, RouterID: "127.0.0.1"})
 	n := testNeighbor(61, 1, "127.0.0.1")
 	n.PassiveMode = true
 	if err := mgr.AddNeighbor(n); err != nil {

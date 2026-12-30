@@ -254,7 +254,8 @@ function buildBgpTableColumns(
 }
 
 export function ResultBGP({ result, enriched, copyText }: Props) {
-  const { copied, copy } = useCopyFeedback(copyText ?? (() => ''))
+  // Every control that calls copy() is only wired up when copyText is given.
+  const { copied, copy } = useCopyFeedback(copyText as () => string)
   const { t } = useI18n()
   const routes = useMemo(() => {
     const list = [...(result.routes ?? [])]

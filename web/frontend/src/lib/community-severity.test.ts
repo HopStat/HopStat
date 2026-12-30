@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { communitySeverityLabel } from './community-severity'
+import { communityRowAccent, communitySeverityBadgeVariant, communitySeverityLabel, normCommunity } from './community-severity'
 
 // Mimics the i18n lookup: returns the human label, or the key when missing.
 const labels: Record<string, string> = {
@@ -29,5 +29,23 @@ describe('communitySeverityLabel', () => {
 
   it('falls back to the raw severity when no translation exists', () => {
     expect(communitySeverityLabel('critical', t)).toBe('CRITICAL')
+  })
+})
+
+describe('community severity styling', () => {
+  it('styles known severities and treats reject as alert', () => {
+    expect(communitySeverityBadgeVariant('warning')).toBe('warning')
+    expect(communitySeverityBadgeVariant('reject')).toBe('destructive')
+    expect(communityRowAccent('info')).toContain('border-l-info')
+    expect(communityRowAccent('reject')).toBe(communityRowAccent('alert'))
+  })
+
+  it('uses a neutral style for an unknown severity', () => {
+    expect(communitySeverityBadgeVariant('critical')).toBe('secondary')
+    expect(communityRowAccent('critical')).toBe('border-l-border bg-muted/20')
+  })
+
+  it('normalises a community for comparison', () => {
+    expect(normCommunity(' No-Export ')).toBe('no-export')
   })
 })

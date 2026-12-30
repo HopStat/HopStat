@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useId, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Badge } from '@/components/ui/badge'
 import type { CommunityRule } from '@/types/domain'
@@ -11,15 +11,12 @@ interface TagProps {
 export function CommunityTag({ rule }: TagProps) {
   const label = rule.community
   const message = rule.message_i18n?.trim()
-  const anchorRef = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   const [coords, setCoords] = useState({ x: 0, y: 0 })
 
-  const show = useCallback(() => {
+  const show = useCallback((e: SyntheticEvent) => {
     if (!message) return
-    const el = anchorRef.current
-    if (!el) return
-    const rect = el.getBoundingClientRect()
+    const rect = e.currentTarget.getBoundingClientRect()
     setCoords({
       x: rect.left + rect.width / 2,
       y: rect.top - 8,
@@ -27,12 +24,12 @@ export function CommunityTag({ rule }: TagProps) {
     setVisible(true)
   }, [message])
 
+  const tooltipId = useId()
   const hide = useCallback(() => setVisible(false), [])
 
   return (
     <>
       <div
-        ref={anchorRef}
         className="inline-flex"
         onMouseEnter={show}
         onMouseLeave={hide}
@@ -42,13 +39,16 @@ export function CommunityTag({ rule }: TagProps) {
         <Badge
           variant={communitySeverityBadgeVariant(rule.severity)}
           className="text-[11px] font-mono normal-case tracking-normal py-0.5 px-2 cursor-pointer"
-          title={message || label}
+          title={message ? undefined : label}
+          tabIndex={message ? 0 : undefined}
+          aria-describedby={visible ? tooltipId : undefined}
         >
           {label}
         </Badge>
       </div>
       {message && visible && createPortal(
         <div
+          id={tooltipId}
           role="tooltip"
           className="as-path-tooltip pointer-events-none fixed z-[200] w-max max-w-[20rem] -translate-x-1/2 -translate-y-full px-2.5 py-1.5 text-[11px] font-normal normal-case leading-snug rounded-md"
           style={{ left: coords.x, top: coords.y }}

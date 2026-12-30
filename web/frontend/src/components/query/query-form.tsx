@@ -41,12 +41,11 @@ const SPACE_ACTIVATED_SELECTOR =
   'button, a[href], summary, [role="button"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"], [role="combobox"], [role="option"], [role="menuitem"]'
 
 function isTypingBlocked(el: Element | null): boolean {
-  if (!el || !(el instanceof HTMLElement)) return false
+  if (!(el instanceof HTMLElement)) return false
   if (el.isContentEditable) return true
   const tag = el.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
-  if (el.closest('[role="dialog"]') || el.closest('[data-radix-popper-content-wrapper]')) return true
-  return false
+  return el.closest('[data-radix-popper-content-wrapper]') !== null
 }
 
 function nodeSupportsCommand(node: Node | undefined, cmd: string): boolean {
@@ -76,8 +75,9 @@ function resolveLinkedNodeId(nodes: Node[], token: string | null): string {
   if (!token) return pickDefaultNodeId(nodes)
   if (nodes.some(n => String(n.id) === token)) return token
 
+  // An empty slug (a name with no ASCII form) says nothing about which node was meant.
   const slug = slugifyNodeName(token)
-  const match = nodes.find(n => slugifyNodeName(n.name) === slug)
+  const match = nodes.find(n => slug !== '' && slugifyNodeName(n.name) === slug)
   return match ? String(match.id) : pickDefaultNodeId(nodes)
 }
 
@@ -85,10 +85,9 @@ function resolveLinkedNodeId(nodes: Node[], token: string | null): string {
  * Slug used in the shareable link. Null for the default node (keeps the link short) and
  * for anything whose name would be ambiguous — those fall back to the numeric id.
  */
-function shareSlugForNode(nodes: Node[], nodeId: string): string | null {
+function shareSlugForNode(nodes: Node[], node: Node): string | null {
+  const nodeId = String(node.id)
   if (nodeId === pickDefaultNodeId(nodes)) return null
-  const node = nodes.find(n => String(n.id) === nodeId)
-  if (!node) return null
 
   const slug = slugifyNodeName(node.name)
   if (!slug || isCommandSlug(slug)) return nodeId
@@ -106,6 +105,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   const { settings, loading: settingsLoading } = useSettings()
   const [nodes, setNodes] = useState<Node[]>([])
   const [nodesLoaded, setNodesLoaded] = useState(false)
+  const [nodesFailed, setNodesFailed] = useState(false)
   const [nodeId, setNodeId] = useState('')
   const [command, setCommand] = useState('bgp_route')
   const [target, setTarget] = useState('')
@@ -119,7 +119,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   }, [onNodesChange, nodes, selectedNodeId])
   const availableCmds = useMemo(() => commands.filter(c => {
     if (!selectedNodeId) return true
-    return nodeSupportsCommand(nodes.find(n => n.id === parseInt(selectedNodeId)), c.value)
+    return nodeSupportsCommand(nodes.find(n => String(n.id) === selectedNodeId), c.value)
   }), [selectedNodeId, nodes])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -142,17 +142,18 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   const turnstileSiteKey = (settings.turnstile_site_key || '').trim()
   const turnstileBoxRef = useRef<HTMLDivElement>(null)
   const turnstileSessionRef = useRef<TurnstileSession | null>(null)
+  const [turnstileAttempt, setTurnstileAttempt] = useState(0)
 
   useEffect(() => {
     const box = turnstileBoxRef.current
-    if (!turnstileSiteKey || !box) return
+    if (!box) return
     const stopWatch = watchTurnstileBox(box)
     const session = new TurnstileSession()
     turnstileSessionRef.current = session
     let cancelled = false
     whenTurnstileReady()
       .then(api => {
-        if (cancelled || !turnstileBoxRef.current) return
+        if (cancelled) return
         session.mount(api, box, turnstileSiteKey)
       })
       .catch(() => {
@@ -162,16 +163,16 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       cancelled = true
       stopWatch()
       session.remove(window.turnstile)
-      if (turnstileSessionRef.current === session) turnstileSessionRef.current = null
+      turnstileSessionRef.current = null
     }
-  }, [turnstileSiteKey])
+  }, [turnstileSiteKey, turnstileAttempt])
 
   useEffect(() => {
     api.get<Node[]>('/nodes').then(loaded => {
       setNodes(loaded)
       setNodeId(pickDefaultNodeId(loaded))
       setNodesLoaded(true)
-    }).catch(() => setNodesLoaded(true))
+    }).catch(() => setNodesFailed(true))
   }, [])
 
   useEffect(() => {
@@ -204,6 +205,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     [rankVisible, history, target],
   )
 
+  // Only a highlight the user can see counts: the list may have closed since it was set.
+  const highlighted = suggestionsOpen && suggestionKeyboardNav ? suggestions[activeSuggestion] : undefined
+
   useEffect(() => {
     setActiveSuggestion(-1)
     setSuggestionKeyboardNav(false)
@@ -213,10 +217,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     if (!suggestionsOpen) return
     function onPointerDown(e: MouseEvent) {
       const target = e.target
-      if (!(target instanceof Node)) return
-      const root = targetAnchorRef.current
-      if (root?.contains(target)) return
-      if (target instanceof Element && target.closest('#query-target-suggestions')) return
+      if (target instanceof Element && target.closest('[data-query-target-root], #query-target-suggestions')) return
       setSuggestionsOpen(false)
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -234,6 +235,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   }, [])
 
   async function applySuggestion(entry: RankedQueryHistoryRecord) {
+    if (loading) return
     // The entry's node may have been removed or disabled since it was recorded.
     const entryNode = showNodeRef.current ? nodes.find(n => n.id === entry.nodeId) : undefined
     const nextNodeId = entryNode ? String(entryNode.id) : selectedNodeId
@@ -259,7 +261,6 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
 
   async function handleTargetFocus(e: React.FocusEvent<HTMLInputElement>) {
     const input = e.currentTarget
-    targetAnchorRef.current = input.closest('[data-query-target-root]') as HTMLDivElement | null
     if (showingThisTarget) {
       // Typing then replaces the shown query's target instead of appending to it. Deferred:
       // a tap's own mouseup would otherwise collapse the selection on iOS.
@@ -270,7 +271,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       })
     }
     const entries = await refreshHistory()
-    if (showingThisTarget) return
+    // The field may have been left (a submit, a click elsewhere) while the history was read;
+    // opening the list then would cover the result.
+    if (showingThisTarget || document.activeElement !== input) return
     // Read the live value: clearing the field focuses it before the new state is rendered.
     setSuggestionsOpen(rankVisible(entries, input.value).length > 0)
   }
@@ -304,13 +307,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       return
     }
     if (e.key === 'Enter') {
-      if (
-        suggestionKeyboardNav &&
-        activeSuggestion >= 0 &&
-        suggestions[activeSuggestion]
-      ) {
+      if (highlighted) {
         e.preventDefault()
-        void applySuggestion(suggestions[activeSuggestion])
+        void applySuggestion(highlighted)
       }
       return
     }
@@ -336,7 +335,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   }
 
   useEffect(() => {
-    if (command && !availableCmds.find(c => c.value === command)) {
+    if (!availableCmds.some(c => c.value === command)) {
       setCommand(availableCmds[0]?.value ?? '')
     }
   }, [selectedNodeId, command, availableCmds])
@@ -344,44 +343,22 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   // Both close over refs only, so they are stable and can be listed as effect deps
   // without re-subscribing the key handler on every render.
   const queryTabFields = useCallback((): HTMLElement[] => {
-    const fields: HTMLElement[] = []
-    if (showNodeRef.current && nodeSelectRef.current) fields.push(nodeSelectRef.current)
-    if (commandSelectRef.current) fields.push(commandSelectRef.current)
-    if (targetInputRef.current) fields.push(targetInputRef.current)
-    return fields
+    return [nodeSelectRef.current, commandSelectRef.current, targetInputRef.current]
+      .filter(field => field !== null)
   }, [])
 
   const focusQueryTabField = useCallback((backwards: boolean) => {
     const fields = queryTabFields()
-    if (!fields.length) return
-
-    const active = document.activeElement as HTMLElement | null
-    const idx = active ? fields.indexOf(active) : -1
-
-    if (idx === -1) {
-      ;(backwards ? fields.at(-1) : fields[0])?.focus()
-      return
-    }
-
-    if (!backwards && active === targetInputRef.current) {
-      fields[0].focus()
-      return
-    }
-    if (backwards && active === fields[0]) {
-      targetInputRef.current?.focus()
-      return
-    }
-
-    const next = idx + (backwards ? -1 : 1)
-    fields[next]?.focus()
+    // -1 when focus is outside the fields: forwards then starts at the first, backwards at the last.
+    const idx = fields.indexOf(document.activeElement as HTMLElement)
+    const last = fields.length - 1
+    const next = backwards ? (idx <= 0 ? last : idx - 1) : (idx === last ? 0 : idx + 1)
+    fields[next].focus()
   }, [queryTabFields])
 
   function handleFormKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
     if (e.key !== 'Tab' || e.defaultPrevented) return
-    const active = document.activeElement
-    const fields = queryTabFields()
-    if (!fields.length) return
-    if (active && !fields.includes(active as HTMLElement)) return
+    if (!queryTabFields().includes(document.activeElement as HTMLElement)) return
 
     e.preventDefault()
     focusQueryTabField(e.shiftKey)
@@ -443,9 +420,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
 
   const submitQuery = useCallback(async (cmd: string, tgt: string, nodeIdOverride?: string) => {
     const trimmed = tgt.trim()
-    const effectiveNodeId = nodeIdOverride ?? selectedNodeId
-    if (!effectiveNodeId || !cmd || !trimmed || loading) return
-    const familyError = addressFamilyError(nodes.find(n => String(n.id) === effectiveNodeId), trimmed)
+    const node = nodes.find(n => String(n.id) === (nodeIdOverride ?? selectedNodeId))
+    if (!node || !cmd || !trimmed || loading) return
+    const familyError = addressFamilyError(node, trimmed)
     if (familyError) {
       setSuggestionsOpen(false)
       setError(t(familyError))
@@ -457,15 +434,12 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
     let turnstileToken = ''
     if (turnstileSiteKey) {
       const session = turnstileSessionRef.current
-      if (!session) {
-        setError(t('error.turnstile'))
-        setLoading(false)
-        return
-      }
       try {
-        turnstileToken = await session.getToken(window.turnstile)
+        turnstileToken = await session!.getToken(window.turnstile)
       } catch {
-        session.reset(window.turnstile)
+        session?.reset(window.turnstile)
+        // The script never arrived, so no widget can answer: load it again for the next try.
+        if (!window.turnstile) setTurnstileAttempt(attempt => attempt + 1)
         setError(t('error.turnstile'))
         setLoading(false)
         return
@@ -477,22 +451,21 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       if (cmd === 'traceroute') options.max_hops = maxHops
 
       const res = await api.post<{ query_id: string }>('/query', {
-        node_id: parseInt(effectiveNodeId),
+        node_id: node.id,
         command: cmd,
         target: trimmed,
         options,
         ...(turnstileToken ? { 'cf-turnstile-response': turnstileToken } : {}),
       })
-      const node = nodes.find(n => n.id === parseInt(effectiveNodeId))
-      setShownQueryKey(historyKey({ command: cmd, nodeId: parseInt(effectiveNodeId), target: trimmed }))
+      setShownQueryKey(historyKey({ command: cmd, nodeId: node.id, target: trimmed }))
       onQuerySubmit({
         queryId: res.query_id,
         command: cmd,
-        bgpActive: node?.bgp_active ?? false,
+        bgpActive: node.bgp_active ?? false,
         target: trimmed,
-        nodeId: parseInt(effectiveNodeId),
-        nodeName: node?.name ?? '',
-        nodeSlug: shareSlugForNode(nodes, effectiveNodeId),
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeSlug: shareSlugForNode(nodes, node),
       })
     } catch (err: unknown) {
       const code = err instanceof ApiError ? err.code : undefined
@@ -521,6 +494,8 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
 
   useImperativeHandle(ref, () => ({
     runQuery: async (requested: string, tgt: string, nodeIdOverride?: string) => {
+      // submitQuery would refuse it, leaving the form naming a query that never ran.
+      if (loading) return
       // A quick query can outlive its node; run it on the selected one instead.
       const override = nodeIdOverride && nodes.some(n => String(n.id) === nodeIdOverride)
         ? nodeIdOverride
@@ -542,7 +517,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       await submitQuery(cmd, tgt, override)
     },
     refreshHistory: () => refreshHistory().then(() => undefined),
-  }), [submitQuery, refreshHistory, selectedNodeId, nodes, t])
+  }), [submitQuery, refreshHistory, selectedNodeId, nodes, t, loading])
 
   // Radix Select echoes onValueChange('') while its item list is still empty; letting that
   // through would wipe a node picked from a shared link right after we set it.
@@ -552,7 +527,6 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   }
 
   function handleCommandChange(value: string) {
-    if (!value) return
     setCommand(value)
     targetInputRef.current?.focus({ preventScroll: true })
   }
@@ -560,13 +534,12 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   // The commands are a radio group: arrows move between them, the way a native one behaves.
   function handleCommandKeyDown(e: React.KeyboardEvent<HTMLButtonElement>) {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-    if (!step || availableCmds.length === 0) return
+    if (!step) return
     e.preventDefault()
     const idx = availableCmds.findIndex(c => c.value === command)
     const next = availableCmds[(idx + step + availableCmds.length) % availableCmds.length]
     setCommand(next.value)
-    const group = e.currentTarget.parentElement
-    window.setTimeout(() => group?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus(), 0)
+    window.setTimeout(() => commandSelectRef.current?.focus(), 0)
   }
 
   function blurFocusedField() {
@@ -617,7 +590,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
   )
 
   const targetField = (
-    <div className="relative min-w-0 flex-1" data-query-target-root>
+    <div ref={targetAnchorRef} className="relative min-w-0 flex-1" data-query-target-root>
       <Input
         ref={targetInputRef}
         value={target}
@@ -629,7 +602,7 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
         aria-expanded={suggestionsOpen && suggestions.length > 0}
         aria-controls="query-target-suggestions"
         aria-activedescendant={
-          suggestionKeyboardNav && activeSuggestion >= 0
+          highlighted
             ? `query-target-suggestions-item-${activeSuggestion}`
             : undefined
         }
@@ -743,9 +716,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
         </p>
       )}
 
-      {error && (
+      {(error || nodesFailed) && (
         <div className="query-form-error">
-          <QueryErrorAlert message={error} />
+          <QueryErrorAlert message={error || t('error.nodes_unavailable')} />
         </div>
       )}
 

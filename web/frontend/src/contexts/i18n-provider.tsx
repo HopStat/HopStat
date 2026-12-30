@@ -19,7 +19,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     [settings.active_languages],
   )
 
-  const locale = (i18n.language?.split('-')[0] || 'en') as Locale
+  const locale = i18n.language as Locale
 
   useEffect(() => {
     if (settingsLoading) return
@@ -38,13 +38,6 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true }
   }, [settingsLoading, activeLocales])
 
-  useEffect(() => {
-    if (!activeLocales.includes(locale)) {
-      const next = activeLocales.includes('en') ? 'en' : activeLocales[0]
-      if (next) void i18n.changeLanguage(next)
-    }
-  }, [activeLocales, locale])
-
   const setLocale = useCallback((next: Locale) => {
     if (!activeLocales.includes(next)) return
     persistLocale(next)
@@ -53,7 +46,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [activeLocales])
 
   const value = useMemo(() => ({
-    locale: activeLocales.includes(locale) ? locale : (activeLocales[0] || 'en'),
+    locale: activeLocales.includes(locale) ? locale : activeLocales[0],
     activeLocales,
     setLocale,
     t: (key: string) => t(key),
@@ -66,7 +59,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         locale: 'en',
         activeLocales: ['en'],
         setLocale: () => {},
-        t: (key: string) => key,
+        t: (key: string) => t(key),
         ready: false,
       }}>
         {children}

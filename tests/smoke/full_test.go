@@ -5,6 +5,7 @@ package smoke
 import (
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -60,6 +61,26 @@ func TestStaticAndPWAAssetsAreServed(t *testing.T) {
 		if got := resp.Header.Get("Content-Type"); !strings.Contains(got, contentType) {
 			t.Errorf("%s content type = %q, want %q", path, got, contentType)
 		}
+	}
+}
+
+// The CSP allows fonts from 'self' only, so a font the bundler inlined as a data: URL is
+// blocked in every browser while all other checks stay green.
+func TestStylesheetFontsPassTheCSP(t *testing.T) {
+	c := newClient(t)
+	get := func(path string) string {
+		resp := doJSON(t, c, http.MethodGet, path, nil)
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return string(raw)
+	}
+	page := get("/")
+	sheet := regexp.MustCompile(`/assets/[^"]+\.css`).FindString(page)
+	if sheet == "" {
+		t.Fatal("the page links no stylesheet")
+	}
+	if strings.Contains(get(sheet), "data:font") {
+		t.Errorf("%s inlines a font the CSP blocks", sheet)
 	}
 }
 

@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { PageHeader } from '@/components/ui/page-header'
+import { QueryErrorAlert } from '@/components/results/query-error-alert'
 import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
 import { copyToClipboard } from '@/lib/clipboard'
@@ -30,6 +31,12 @@ function normalizeEnabledCmds(cmds: string[]): string[] {
 function nodeCommands(node: Node): string[] {
   // An empty list means every supported command on the server.
   return node.enabled_cmds?.length ? normalizeEnabledCmds(node.enabled_cmds) : [...SUPPORTED_NODE_CMDS]
+}
+
+/** An empty field clears the coordinate; NaN means the text is not a number. Accepts a decimal comma. */
+function parseCoordinate(text: string): number | null {
+  const trimmed = text.trim()
+  return trimmed ? Number(trimmed.replace(',', '.')) : null
 }
 
 export function NodesPage() {
@@ -56,7 +63,12 @@ export function NodesPage() {
     }))
   }
 
-  const load = () => api.get<Node[]>('/admin/nodes').then(setNodes).catch(() => {})
+  const [loadError, setLoadError] = useState('')
+
+  const load = () => api.get<Node[]>('/admin/nodes').then(list => {
+    setNodes(list)
+    setLoadError('')
+  }).catch((err: Error) => setLoadError(err.message))
   useEffect(() => { load() }, [])
 
   function openCreate() {
@@ -77,24 +89,27 @@ export function NodesPage() {
     setSaving(true)
     try {
       const body: Record<string, unknown> = { name: form.name, description: form.description, type: form.type, city: form.city, country: form.country, agent_url: form.agent_url, agent_token: form.agent_token, active: form.active, enabled_cmds: normalizeEnabledCmds(form.enabled_cmds), address_family: form.address_family }
-      const lat = parseFloat(form.lat)
-      const lon = parseFloat(form.lon)
-      body.lat = isNaN(lat) ? null : lat
-      body.lon = isNaN(lon) ? null : lon
+      body.lat = parseCoordinate(form.lat)
+      body.lon = parseCoordinate(form.lon)
+      if (Number.isNaN(body.lat) || Number.isNaN(body.lon)) throw new Error(t('admin.invalid_coordinates'))
       if (editNode) await api.put(`/admin/nodes/${editNode.id}`, body)
       else await api.post('/admin/nodes', body)
       setDialogOpen(false)
       load()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Save failed')
+      alert(err instanceof Error ? err.message : t('admin.error'))
     } finally {
       setSaving(false)
     }
   }
 
   async function handleSetDefault(id: number) {
-    await api.patch(`/admin/nodes/${id}/default`)
-    load()
+    try {
+      await api.patch(`/admin/nodes/${id}/default`)
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
   }
 
   function generateAgentToken(): string {
@@ -116,8 +131,12 @@ export function NodesPage() {
 
   async function handleDelete(id: number) {
     if (!confirm(t('admin.delete_node_confirm'))) return
-    await api.delete(`/admin/nodes/${id}`)
-    load()
+    try {
+      await api.delete(`/admin/nodes/${id}`)
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
   }
 
   async function handleTest(id: number) {
@@ -134,6 +153,7 @@ export function NodesPage() {
       <PageHeader title={t('admin.nodes')}>
         <Button onClick={openCreate}><Plus className="w-4 h-4 mr-1" /> {t('admin.add_node')}</Button>
       </PageHeader>
+      {loadError && <QueryErrorAlert message={loadError} className="mb-4" />}
       <AdminPanel padded={false}>
         <div className="admin-table-wrap">
       <Table containerClassName="admin-table-inner">

@@ -40,6 +40,7 @@ const smokeTarget = "192.0.2.1"
 
 var (
 	baseURL      string
+	binaryPath   string
 	stubAgentURL string
 	// Requests the fake agent received, so tests can assert the server actually reached it.
 	agentHits = make(chan string, 64)
@@ -88,6 +89,7 @@ func runSuite(m *testing.M) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	binaryPath = binary
 	configPath := filepath.Join(dir, "config.yaml")
 	if err := writeConfig(configPath, filepath.Join(dir, "smoke.db"), port, bgpPort); err != nil {
 		return 0, err
@@ -194,7 +196,9 @@ query:
 
 bgp:
   listen_port: %d
-  local_as: 0
+  listen_addresses: ["127.0.0.1"]
+  router_id: "192.0.2.1"
+  local_as: 64512
 `, port, dbPath, randomHex(32), randomHex(32), bgpPort)
 	return os.WriteFile(path, []byte(cfg), 0o600)
 }

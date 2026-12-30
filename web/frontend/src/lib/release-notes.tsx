@@ -123,19 +123,22 @@ export function ReleaseNotesPanel({
 }) {
   const sections = splitReleaseSections(markdown)
   const versions = (releaseVersions ?? []).map(formatReleaseVersion).filter(Boolean)
-  const aggregated = versions.length > 1 && sections.length > 1
 
-  if (!aggregated) {
-    return <ReleaseNotesContent markdown={sections[0] ?? markdown} />
+  // Sections can only be labelled by position when there is one per version. A version
+  // without notes, or notes with a rule of their own, would shift every label after it, so
+  // those keep the original markdown, whose headings name the versions.
+  if (versions.length > 1 && sections.length !== versions.length) {
+    return <ReleaseNotesContent markdown={markdown} />
+  }
+  if (versions.length <= 1) {
+    return <ReleaseNotesContent markdown={sections.join('\n\n---\n\n') || markdown} />
   }
 
   return (
     <div className="space-y-4">
       {sections.map((section, index) => (
-        <section key={versions[index] ?? `section-${index}`} className="release-notes-section">
-          {versions[index] ? (
-            <h3 className="release-notes-section__version font-data tabular-nums">{versions[index]}</h3>
-          ) : null}
+        <section key={versions[index]} className="release-notes-section">
+          <h3 className="release-notes-section__version font-data tabular-nums">{versions[index]}</h3>
           <ReleaseNotesContent markdown={section} />
         </section>
       ))}

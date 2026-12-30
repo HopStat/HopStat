@@ -50,7 +50,7 @@ export function QueryHomeEmpty({ onQuickStart, nodes = [], selectedNodeId = '' }
 
   useEffect(() => {
     listQueryHistory()
-      .then(entries => setRecent(dedupeQueryHistory(entries, RECENT_LIMIT)))
+      .then(setRecent)
       .catch(() => setRecent([]))
   }, [])
 
@@ -59,7 +59,8 @@ export function QueryHomeEmpty({ onQuickStart, nodes = [], selectedNodeId = '' }
     return !addressFamilyError(node, target)
   }
   const items = allItems.filter(item => allowed(item.target, item.node_id))
-  const recent = allRecent.filter(entry => allowed(entry.target, entry.nodeId))
+  // Filtered before the limit, so entries that cannot run do not crowd out those that can.
+  const recent = dedupeQueryHistory(allRecent.filter(entry => allowed(entry.target, entry.nodeId)), RECENT_LIMIT)
 
   if (loading || (items.length === 0 && recent.length === 0)) {
     return null

@@ -183,3 +183,25 @@ func containsAny(s string, needles ...string) bool {
 	}
 	return false
 }
+
+// A shared link can name a command its node no longer offers; the refusal has to carry the
+// code the page translates.
+func TestDisabledCommandIsRefused(t *testing.T) {
+	c := loggedInClient(t)
+	var node struct {
+		ID int64 `json:"id"`
+	}
+	expectOK(t, c, http.MethodPost, "/api/v1/admin/nodes", map[string]interface{}{
+		"name": "PING-ONLY", "type": "lg_node", "active": true,
+		"agent_url": stubAgentURL, "agent_token": agentToken, "enabled_cmds": []string{"ping"},
+	}, &node)
+	defer expectOK(t, c, http.MethodDelete, "/api/v1/admin/nodes/"+itoa(node.ID), nil, nil)
+
+	resp := doJSON(t, c, http.MethodPost, "/api/v1/query", map[string]interface{}{
+		"node_id": node.ID, "command": "traceroute", "target": smokeTarget,
+	})
+	defer resp.Body.Close()
+	if body := decodeError(t, resp); resp.StatusCode < 400 || resp.StatusCode > 499 || !strings.Contains(body, "COMMAND_DISABLED") {
+		t.Errorf("status = %d, body = %s", resp.StatusCode, body)
+	}
+}

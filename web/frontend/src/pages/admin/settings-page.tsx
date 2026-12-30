@@ -46,7 +46,7 @@ function clampSetting(value: string, min: number, max: number, fallback: number)
 }
 
 function rangeSliderStyle(value: number, min: number, max: number, fillColor: string): CSSProperties {
-  const percent = max === min ? 0 : ((value - min) / (max - min)) * 100
+  const percent = ((value - min) / (max - min)) * 100
   return {
     '--range-fill': fillColor,
     '--range-percent': `${percent}%`,
@@ -107,6 +107,8 @@ export function SettingsPage() {
     audit_retention_days: '90',
   })
   const [account, setAccount] = useState({ email: '', currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [saved, setSaved] = useState(false)
   const [accountSaved, setAccountSaved] = useState(false)
   const [accountError, setAccountError] = useState('')
@@ -128,17 +130,17 @@ export function SettingsPage() {
     api.get<Settings>('/admin/settings').then(s => {
       // Merged onto the defaults rather than replacing them: a database written before a
       // setting existed simply does not carry its key.
-      if (s) setSettings(prev => ({ ...prev, ...s, active_languages: s.active_languages || 'en,tr' }))
-    }).catch(() => {})
+      setSettings(prev => ({ ...prev, ...s, active_languages: s.active_languages || 'en,tr' }))
+      setLoaded(true)
+    }).catch(err => setLoadError(err instanceof Error ? err.message : String(err)))
     api.get<Account>('/admin/account').then(a => {
-      if (a?.email) setAccount(prev => ({ ...prev, email: a.email }))
+      setAccount(prev => ({ ...prev, email: a.email }))
     }).catch(() => {})
     api.get<GeoIPStatus>('/admin/geoip/status').then(applyGeoipStatus).catch(() => {})
     api.get<TurnstileStatus>('/admin/turnstile').then(applyTurnstileStatus).catch(() => {})
   }, [])
 
-  function applyTurnstileStatus(status: TurnstileStatus | null) {
-    if (!status) return
+  function applyTurnstileStatus(status: TurnstileStatus) {
     setTurnstile(status)
     setTurnstileForm({
       siteKey: status.site_key,
@@ -166,8 +168,7 @@ export function SettingsPage() {
     }
   }
 
-  function applyGeoipStatus(status: GeoIPStatus | null) {
-    if (!status) return
+  function applyGeoipStatus(status: GeoIPStatus) {
     setGeoip(status)
     setGeoipForm({ accountId: status.account_id, licenseKey: '', interval: status.update_interval })
   }
@@ -200,13 +201,14 @@ export function SettingsPage() {
         query_timeout_sec: String(clampSetting(settings.query_timeout_sec, 1, 600, 30)),
         traceroute_timeout_sec: String(clampSetting(settings.traceroute_timeout_sec, 1, 600, 60)),
       }
-      await api.put('/admin/settings', payload)
+      // Before the request, so edits made while it is in flight are not reverted.
       setSettings(payload)
+      await api.put('/admin/settings', payload)
       reloadSiteSettings()
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Save failed')
+      alert(err instanceof Error ? err.message : t('admin.error'))
     }
   }
 
@@ -248,9 +250,9 @@ export function SettingsPage() {
         credentials: 'include',
         body: formData,
       })
-      if (!res.ok) throw new Error(`Upload failed: HTTP ${res.status}`)
-      const json = await res.json()
-      if (json.data?.logo_path) {
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error || `Upload failed: HTTP ${res.status}`)
+      if (json?.data?.logo_path) {
         setSettings(s => ({ ...s, logo_path: json.data.logo_path }))
         reloadSiteSettings()
       }
@@ -472,7 +474,9 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
-      <Button onClick={handleSave} disabled={saved}>
+      {/* Until the stored values arrive the form holds defaults, and saving those would erase them. */}
+      {loadError && <QueryErrorAlert message={loadError} />}
+      <Button onClick={handleSave} disabled={saved || !loaded}>
         <Save className="w-4 h-4 mr-1" />
         {saved ? t('admin.saved') : t('admin.save_settings')}
       </Button>

@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { PageHeader } from '@/components/ui/page-header'
+import { QueryErrorAlert } from '@/components/results/query-error-alert'
 import { AdminPanel } from '@/components/admin/admin-panel'
 import { api } from '@/lib/api-client'
 import { addressFamilyError } from '@/lib/address-family'
@@ -32,8 +33,13 @@ export function QuickQueriesPage() {
   const [editItem, setEditItem] = useState<QuickQuery | null>(null)
   const [form, setForm] = useState({ command: 'ping', name: '', target: '', node_id: defaultNodeValue, active: true })
 
+  const [loadError, setLoadError] = useState('')
+
   const load = () => {
-    api.get<QuickQuery[]>('/admin/quick-queries').then(setItems).catch(() => {})
+    api.get<QuickQuery[]>('/admin/quick-queries').then(list => {
+      setItems(list)
+      setLoadError('')
+    }).catch((err: Error) => setLoadError(err.message))
     api.get<Node[]>('/admin/nodes').then(setNodes).catch(() => setNodes([]))
   }
   useEffect(() => { load() }, [])
@@ -82,7 +88,7 @@ export function QuickQueriesPage() {
       setDialogOpen(false)
       load()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Save failed')
+      alert(err instanceof Error ? err.message : t('admin.error'))
     } finally {
       setSaving(false)
     }
@@ -90,13 +96,21 @@ export function QuickQueriesPage() {
 
   async function handleDelete(id: number) {
     if (!confirm(t('admin.delete_quick_query_confirm'))) return
-    await api.delete(`/admin/quick-queries/${id}`)
-    load()
+    try {
+      await api.delete(`/admin/quick-queries/${id}`)
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
   }
 
   async function handleToggle(id: number) {
-    await api.patch(`/admin/quick-queries/${id}/toggle`)
-    load()
+    try {
+      await api.patch(`/admin/quick-queries/${id}/toggle`)
+      load()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : t('admin.error'))
+    }
   }
 
   function commandLabel(command: string) {
@@ -109,6 +123,7 @@ export function QuickQueriesPage() {
       <PageHeader title={t('admin.quick_queries')}>
         <Button onClick={openCreate}><Plus className="w-4 h-4 mr-1" /> {t('admin.add_quick_query')}</Button>
       </PageHeader>
+      {loadError && <QueryErrorAlert message={loadError} className="mb-4" />}
       <AdminPanel padded={false}>
         <div className="admin-table-wrap">
           <Table containerClassName="admin-table-inner">

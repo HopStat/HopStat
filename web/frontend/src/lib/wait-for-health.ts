@@ -61,19 +61,21 @@ export async function waitForHealth(options: WaitForHealthOptions = {}): Promise
   await sleep(initialDelayMs, signal)
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let health: HealthResponse | null = null
+    try {
+      health = await fetchHealth()
+    } catch {
+      // Service still restarting or temporarily unreachable.
+    }
+
+    // Checked after the request: an abort while it was in flight must not report success.
     if (signal?.aborted) {
       throw new DOMException('Aborted', 'AbortError')
     }
-
-    try {
-      const health = await fetchHealth()
-      if (health?.status === 'ok') {
-        if (!expectedVersion || !health.version || versionsMatch(expectedVersion, health.version)) {
-          return health
-        }
+    if (health?.status === 'ok') {
+      if (!expectedVersion || !health.version || versionsMatch(expectedVersion, health.version)) {
+        return health
       }
-    } catch {
-      // Service still restarting or temporarily unreachable.
     }
 
     if (attempt < maxAttempts - 1) {

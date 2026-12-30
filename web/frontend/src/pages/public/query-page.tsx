@@ -10,8 +10,15 @@ import { scrollResultsBelowSticky } from '@/lib/mobile-viewport'
 import { buildQueryPath, buildShareUrl, parseQueryLocation } from '@/lib/query-share'
 import type { Node, QuerySubmitMeta } from '@/types/domain'
 
+/** Identifies the query an address stands for, whatever its encoding; null when it names none. */
+function queryKey(pathname: string, search: string): string | null {
+  const query = parseQueryLocation(pathname, search)
+  return query && JSON.stringify(query)
+}
+
 export function QueryPage() {
-  const [queryMeta, setQueryMeta] = useState<QuerySubmitMeta | null>(null)
+  // Results by address, so the browser's back button returns to one that was already run.
+  const [results, setResults] = useState<ReadonlyMap<string | null, QuerySubmitMeta>>(new Map())
   // Captured once: a query link opened directly should run, later URL updates must not re-run it.
   const [initialQuery] = useState(() =>
     parseQueryLocation(window.location.pathname, window.location.search),
@@ -26,17 +33,9 @@ export function QueryPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const showCommunities = location.pathname === '/communities'
+  const queryMeta = results.get(queryKey(location.pathname, location.search))
 
   const siteName = settings.site_name || 'Looking Glass'
-
-  // Leaving for the communities view discards the result behind it. Adjusted during render
-  // rather than in an effect, which is React's own guidance for state that has to follow a
-  // prop or route change: an effect would render the stale result once before clearing it.
-  const [wasShowingCommunities, setWasShowingCommunities] = useState(showCommunities)
-  if (showCommunities !== wasShowingCommunities) {
-    setWasShowingCommunities(showCommunities)
-    if (showCommunities) setQueryMeta(null)
-  }
 
   // A query path with no usable target (/ping, /bgp/) is not a real link — fall back to home.
   useEffect(() => {
@@ -47,7 +46,6 @@ export function QueryPage() {
 
   function goHome() {
     navigate('/', { replace: true })
-    setQueryMeta(null)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -61,20 +59,20 @@ export function QueryPage() {
   }
 
   function handleQuickStart(command: string, target: string, nodeId?: number | null) {
-    if (showCommunities) closeCommunities()
     void formRef.current?.runQuery(command, target, nodeId ? String(nodeId) : undefined)
   }
 
   // Clicking a node on the network map asks the same question from that node.
-  function handleNodeSelect(nodeId: number) {
-    if (!queryMeta || nodeId === queryMeta.nodeId) return
-    void formRef.current?.runQuery(queryMeta.command, queryMeta.target, String(nodeId))
+  function handleNodeSelect(shown: QuerySubmitMeta, nodeId: number) {
+    if (nodeId === shown.nodeId) return
+    void formRef.current?.runQuery(shown.command, shown.target, String(nodeId))
   }
 
   function handleQuerySubmit(meta: QuerySubmitMeta) {
     // Reflect the query in the address bar so the result can be linked to someone else.
-    navigate(buildQueryPath(meta), { replace: true })
-    setQueryMeta(meta)
+    const path = buildQueryPath(meta)
+    setResults(prev => new Map(prev).set(queryKey(path, ''), meta))
+    navigate(path, { replace: true })
   }
 
   useLayoutEffect(() => {
@@ -129,7 +127,7 @@ export function QueryPage() {
           <div ref={resultsRef} className="query-results-stage animate-fade-up">
             {showCommunities ? (
               <CommunitiesPanel onClose={closeCommunities} />
-            ) : queryMeta ? (
+            ) : queryMeta && (
               <div className="query-results-shell">
                 <div className="query-results-body">
                   <ResultContainer
@@ -141,12 +139,12 @@ export function QueryPage() {
                       nodeName: queryMeta.nodeName,
                     }}
                     shareUrl={buildShareUrl(queryMeta)}
-                    onNodeSelect={handleNodeSelect}
+                    onNodeSelect={nodeId => handleNodeSelect(queryMeta, nodeId)}
                     onHistorySaved={() => { void formRef.current?.refreshHistory() }}
                   />
                 </div>
               </div>
-            ) : null}
+            )}
           </div>
         )}
       </div>

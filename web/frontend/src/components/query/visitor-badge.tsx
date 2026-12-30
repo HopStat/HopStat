@@ -1,6 +1,4 @@
-import { useEffect, useState } from 'react'
 import { MapPin } from 'lucide-react'
-import { api } from '@/lib/api-client'
 import { compactAsMapName } from '@/lib/as-info'
 import { CountryFlag } from '@/components/ui/country-flag'
 import { cn } from '@/lib/utils'
@@ -9,6 +7,7 @@ import { addressFamilyError } from '@/lib/address-family'
 import { useI18n } from '@/contexts/i18n-context'
 
 interface Props {
+  info: MyIPResult | null
   onTraceroute: (ip: string) => void
   className?: string
   addressFamily?: AddressFamily
@@ -18,13 +17,8 @@ function displayISP(info: MyIPResult): string {
   return compactAsMapName(info.asn_short ?? '') || compactAsMapName(info.asn_org ?? '')
 }
 
-export function VisitorBadge({ onTraceroute, className, addressFamily }: Props) {
+export function VisitorBadge({ info, onTraceroute, className, addressFamily }: Props) {
   const { t } = useI18n()
-  const [info, setInfo] = useState<MyIPResult | null>(null)
-
-  useEffect(() => {
-    api.get<MyIPResult>('/myip').then(setInfo).catch(() => {})
-  }, [])
 
   if (!info?.ip) return null
 

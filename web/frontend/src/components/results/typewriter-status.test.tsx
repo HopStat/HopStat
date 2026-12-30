@@ -49,4 +49,32 @@ describe('TypewriterStatus', () => {
     expect(container.textContent).toContain('R')
     expect(container.textContent).not.toContain('Completed')
   })
+
+  it('holds the finished word, clears it and types it again', () => {
+    const { container } = render(<TypewriterStatus active />)
+    act(() => { vi.advanceTimersByTime(140 * 7) })
+    expect(container.textContent).toBe('Running')
+    act(() => { vi.advanceTimersByTime(899) })
+    expect(container.textContent).toBe('Running')
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(container.textContent).toBe('')
+    act(() => { vi.advanceTimersByTime(400) })
+    expect(container.textContent).toBe('R')
+  })
+
+  it('leaves no timer behind when it stops', () => {
+    const { rerender, unmount } = render(<TypewriterStatus active />)
+    rerender(<TypewriterStatus active={false} />)
+    expect(vi.getTimerCount()).toBe(0)
+    rerender(<TypewriterStatus active />)
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('uses the body styling when placed inside the output', () => {
+    const { container } = render(<TypewriterStatus active inBody className="extra" />)
+    expect(container.querySelector('.output-terminal__status--body.extra')).toBeTruthy()
+    expect(container.querySelector('.output-terminal__cursor--body')).toBeTruthy()
+    expect(container.querySelector('.output-terminal__cursor--header')).toBeNull()
+  })
 })

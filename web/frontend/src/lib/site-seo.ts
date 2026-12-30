@@ -6,9 +6,12 @@ export function absoluteAssetUrl(path: string): string {
 }
 
 export function upsertMeta(attr: 'name' | 'property', key: string, content?: string) {
-  if (!content?.trim()) return
-  const selector = `meta[${attr}="${key}"]`
-  let el = document.querySelector<HTMLMetaElement>(selector)
+  let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`)
+  if (!content?.trim()) {
+    // A cleared setting must not leave the previous value behind.
+    el?.remove()
+    return
+  }
   if (!el) {
     el = document.createElement('meta')
     el.setAttribute(attr, key)

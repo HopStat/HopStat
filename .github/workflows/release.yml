@@ -43,7 +43,7 @@ jobs:
           go test -race -count=1 -shuffle=on \
             -coverprofile=coverage.out \
             -covermode=atomic \
-            -coverpkg=./internal/... \
+            -coverpkg=./internal/...,./cmd/... \
             $(go list ./... | grep -v node_modules)
           ./scripts/coverage-gate.sh coverage.out
 
