@@ -53,6 +53,7 @@ func injectIndexHTML(indexHTML []byte) []byte {
 		"header_color":     headerColor,
 		"site_name":        siteName,
 		"site_description": settings["site_description"],
+		"logo_path":        settings["logo_path"],
 	})
 	if err != nil {
 		return out

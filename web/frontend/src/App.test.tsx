@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 import { AuthContext } from '@/contexts/auth-context'
 import { I18nProvider } from '@/contexts/i18n-provider'
@@ -65,7 +65,8 @@ describe('App routes', () => {
     ['/admin/settings', 'SettingsPage'],
   ])('%s opens %s', async (path, name) => {
     await open(path)
-    expect(shown()).toBe(name)
+    // The admin pages are a separate bundle, so they appear a moment later.
+    await waitFor(() => expect(shown()).toBe(name))
   })
 
   it('shows the not-found page for an unknown path', async () => {

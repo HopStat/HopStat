@@ -13,10 +13,11 @@ export function BrandStyleInjector() {
         header_color: settings.header_color,
         site_name: settings.site_name,
         site_description: settings.site_description,
+        logo_path: settings.logo_path,
       },
       theme,
     )
-  }, [settings.header_color, settings.site_name, settings.site_description, theme])
+  }, [settings.header_color, settings.site_name, settings.site_description, settings.logo_path, theme])
 
   return null
 }

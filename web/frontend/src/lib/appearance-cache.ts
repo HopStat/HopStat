@@ -21,6 +21,7 @@ export interface AppearanceCache {
   header_color: string
   site_name: string
   site_description: string
+  logo_path?: string
   theme: Theme
   brandDark: 'true' | 'false'
   vars: Record<string, string>
@@ -30,6 +31,7 @@ export interface AppearanceSettings {
   header_color: string
   site_name: string
   site_description?: string
+  logo_path?: string
 }
 
 function getSystemTheme(): Theme {
@@ -134,6 +136,7 @@ export function saveAppearanceCache(settings: AppearanceSettings, theme: Theme) 
     header_color: headerColor,
     site_name: settings.site_name?.trim() || 'Looking Glass',
     site_description: settings.site_description?.trim() || '',
+    logo_path: settings.logo_path ?? '',
     theme,
     brandDark: palette.isDarkBrand ? 'true' : 'false',
     vars: paletteToVars(palette, theme),
@@ -158,5 +161,6 @@ export function cachedSiteSettings(): Partial<AppearanceSettings> {
     header_color: cache.header_color,
     site_name: cache.site_name,
     site_description: cache.site_description,
+    logo_path: cache.logo_path ?? '',
   }
 }

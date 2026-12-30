@@ -1,0 +1,11 @@
+/** Every admin page, as one bundle that visitors of the public site never download. */
+export { AdminLayout } from '@/components/layout/admin-layout'
+export { AuditPage } from './audit-page'
+export { BGPNeighborsPage } from './bgp-neighbors-page'
+export { CommunityRulesPage } from './community-rules-page'
+export { DashboardPage } from './dashboard-page'
+export { GeoIPLookupPage } from './geoip-lookup-page'
+export { LoginPage } from './login-page'
+export { NodesPage } from './nodes-page'
+export { QuickQueriesPage } from './quick-queries-page'
+export { SettingsPage } from './settings-page'

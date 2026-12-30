@@ -224,6 +224,15 @@ describe('nodes and commands', () => {
     expect(posts()).toMatchObject([{ node_id: 1, target: '9.9.9.9' }])
   })
 
+  it('shows the node field, switched off, while the list is loading', async () => {
+    mockApi({ 'GET /api/v1/nodes': { data: [] } })
+    renderApp(<QueryForm onQuerySubmit={() => {}} showNodeSelect />)
+    const field = () => screen.queryByRole<HTMLButtonElement>('combobox', { name: 'Node' })
+    expect(field()?.disabled).toBe(true)
+    await act(async () => {})
+    expect(field()).toBeNull()
+  })
+
   it('says so when the node list cannot be loaded', async () => {
     mockApi({ 'GET /api/v1/nodes': jsonResponse({ error: 'down' }, 500) })
     renderApp(<QueryForm onQuerySubmit={() => {}} showNodeSelect />)
