@@ -60,13 +60,25 @@ describe('booting without a cache', () => {
     expect(cachedSiteSettings()).toMatchObject({ header_color: '#112233', site_name: 'Looking Glass' })
   })
 
+  it.each([
+    ['/', ['/api/v1/settings', '/api/v1/nodes']],
+    ['/admin/nodes', []],
+  ])('asks early for the data %s opens with', (path, expected) => {
+    window.history.replaceState(null, '', path)
+    document.head.replaceChildren()
+    runAppearanceBoot()
+    const links = [...document.head.querySelectorAll<HTMLLinkElement>('link[rel=preload]')]
+    expect(links.map(link => link.getAttribute('href'))).toEqual(expected)
+    window.history.replaceState(null, '', '/')
+  })
+
   it('asks the server when the page carries no settings', () => {
-    serve(200, JSON.stringify({ data: { header_color: '#445566', site_name: 'Remote LG', site_description: 'Text' } }))
+    serve(200, JSON.stringify({ data: { header_color: '#445566', site_name: 'Remote LG', site_description: 'Text', logo_path: '/l.svg' } }))
     runAppearanceBoot()
     expect(open).toHaveBeenCalledWith('GET', '/api/v1/settings', false)
     expect(brand()).toBe('#445566')
     expect(document.title).toBe('Remote LG')
-    expect(cachedSiteSettings()).toEqual({ header_color: '#445566', site_name: 'Remote LG', site_description: 'Text' })
+    expect(cachedSiteSettings()).toEqual({ header_color: '#445566', site_name: 'Remote LG', site_description: 'Text', logo_path: '/l.svg' })
   })
 
   it('uses the default name when the server has none', () => {

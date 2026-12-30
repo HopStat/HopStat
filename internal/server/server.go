@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"io"
@@ -32,6 +33,7 @@ type Server struct {
 	queryHandler *handler.Handler
 	router       *gin.Engine
 	distFS       fs.FS
+	packed       gzipCache
 	updater      *updater.Updater
 	version      string
 	shares       *sharepreview.Store
@@ -218,7 +220,9 @@ func (s *Server) setupRoutes() {
 		}
 		// The file name carries no content hash, so a long cache would pin an old script.
 		c.Header("Cache-Control", "no-cache")
-		c.Data(http.StatusOK, "application/javascript; charset=utf-8", data)
+		writeText(c, http.StatusOK, "application/javascript; charset=utf-8", data, func(data []byte) []byte {
+			return s.packed.get("appearance-boot.js", data)
+		})
 	})
 
 	s.setupPWARoutes(r)
@@ -277,6 +281,15 @@ func (s *Server) setupRoutes() {
 			c.Status(http.StatusInternalServerError)
 			return
 		}
+		// A range counts bytes of the plain file, so such a request gets the plain file.
+		if (ext == ".js" || ext == ".css") && c.GetHeader("Range") == "" {
+			if data, err := io.ReadAll(rs); err == nil {
+				writeText(c, http.StatusOK, mime, data, func(data []byte) []byte {
+					return s.packed.get("assets"+filepath, data)
+				})
+				return
+			}
+		}
 		http.ServeContent(c.Writer, c.Request, stat.Name(), stat.ModTime(), rs)
 	})
 
@@ -297,7 +310,9 @@ func (s *Server) setupRoutes() {
 		}
 		page := buildPage(c.Request.Context(), c.Request, s.shares)
 		c.Header("Cache-Control", "no-cache")
-		c.Data(status, "text/html; charset=utf-8", applyPage(injectIndexHTML(data), page))
+		writeText(c, status, "text/html; charset=utf-8", applyPage(injectIndexHTML(data), page), func(data []byte) []byte {
+			return gzipBytes(data, gzip.BestSpeed)
+		})
 	})
 }
 

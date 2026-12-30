@@ -559,8 +559,9 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
       ? '8.8.8.8 or 1.1.1.0/24'
       : t('query.target_placeholder')
 
-  const showNode = showNodeSelect && nodes.length > 0
-  showNodeRef.current = showNode
+  // Shown from the start, so the form does not move when the node list arrives.
+  const showNode = showNodeSelect && (!nodesLoaded || nodes.length > 0)
+  showNodeRef.current = showNode && nodesLoaded
 
   const querySelectFocusClass =
     'shadow-none focus:shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:ring-offset-0 focus:outline-none focus-visible:outline-none'
@@ -669,13 +670,17 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
         <div className="query-line__params">
           {showNode && (
             <div className="query-line__field query-line__field--node">
-              <span className="query-line__label" id="query-field-node">{t('query.field_node')}</span>
-              <div className="query-line__node-row">
+              <div className="query-line__node-head">
+                <span className="query-line__label" id="query-field-node">{t('query.field_node')}</span>
+                {family && (
+                  <span className="address-family-badge">{t(`family.${family}_only`)}</span>
+                )}
+              </div>
               <Select value={selectedNodeId} onValueChange={handleNodeChange} disabled={!nodesLoaded}>
                 <SelectTrigger
                   ref={nodeSelectRef}
                   aria-labelledby="query-field-node"
-                  className={`query-line__node h-8 w-full sm:w-auto min-w-0 sm:min-w-[8rem] max-w-[14rem] gap-3 rounded-none border-0 bg-transparent px-0 py-0 text-sm font-semibold shadow-none! ${querySelectFocusClass} [&>span]:truncate`}
+                  className={`query-line__node h-8 w-full sm:w-40 lg:w-56 min-w-0 gap-3 rounded-none border-0 bg-transparent px-0 py-0 text-sm font-semibold shadow-none! ${querySelectFocusClass} [&>span]:truncate`}
                 >
                   <SelectValue placeholder={t('query.select_node')}>{selectedNode?.name}</SelectValue>
                 </SelectTrigger>
@@ -685,15 +690,17 @@ export const QueryForm = forwardRef<QueryFormHandle, Props>(function QueryForm(
                   ))}
                 </SelectContent>
               </Select>
-              {family && (
-                <span className="address-family-badge shrink-0">{t(`family.${family}_only`)}</span>
-              )}
-              </div>
             </div>
           )}
           <div className="query-line__field">
             <span className="query-line__label" id="query-field-command">{t('query.field_command')}</span>
-            {commandSegments}
+            <div className="flex">
+              {commandSegments}
+              {/* Hold the width of the commands this node lacks, so the next field stays put. */}
+              {commands.filter(c => !availableCmds.includes(c)).map(c => (
+                <span key={c.value} className="query-line__command query-line__command--absent" aria-hidden="true">{t(c.labelKey)}</span>
+              ))}
+            </div>
           </div>
         </div>
 

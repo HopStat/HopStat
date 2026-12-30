@@ -19,6 +19,7 @@ func TestInjectIndexHTML(t *testing.T) {
 	if err := queries.New(db).SetSettings(map[string]string{
 		"site_name":    "Test LG",
 		"header_color": "#336699",
+		"logo_path":    "/uploads/logo.svg",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +39,9 @@ func TestInjectIndexHTML(t *testing.T) {
 	}
 	if !strings.Contains(html, `<meta name="theme-color" content="#336699" />`) {
 		t.Fatalf("expected theme colour, got %q", html)
+	}
+	if !strings.Contains(html, `"logo_path":"/uploads/logo.svg"`) {
+		t.Fatalf("logo missing from the bootstrap: %s", html)
 	}
 	if !strings.Contains(html, `"header_color":"#336699"`) {
 		t.Fatalf("expected injected header color, got %q", html)

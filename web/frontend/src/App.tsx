@@ -1,19 +1,26 @@
+import { lazy, Suspense } from 'react'
 import { createBrowserRouter, RouterProvider, Navigate } from 'react-router-dom'
 import { PublicLayout } from '@/components/layout/public-layout'
-import { AdminLayout } from '@/components/layout/admin-layout'
 import { QueryPage } from '@/pages/public/query-page'
-import { LoginPage } from '@/pages/admin/login-page'
-import { DashboardPage } from '@/pages/admin/dashboard-page'
-import { NodesPage } from '@/pages/admin/nodes-page'
-import { AuditPage } from '@/pages/admin/audit-page'
-import { CommunityRulesPage } from '@/pages/admin/community-rules-page'
-import { QuickQueriesPage } from '@/pages/admin/quick-queries-page'
-import { BGPNeighborsPage } from '@/pages/admin/bgp-neighbors-page'
-import { SettingsPage } from '@/pages/admin/settings-page'
-import { GeoIPLookupPage } from '@/pages/admin/geoip-lookup-page'
 import { NotFoundPage } from '@/pages/not-found-page'
 import { useAuth } from '@/contexts/auth-context'
+import { loadAdmin } from '@/lib/load-admin'
 import { QUERY_PATH_SLUGS } from '@/lib/query-share'
+
+function adminPage(name: keyof typeof import('@/pages/admin')) {
+  return lazy(async () => ({ default: (await loadAdmin())[name] }))
+}
+
+const AdminLayout = adminPage('AdminLayout')
+const AuditPage = adminPage('AuditPage')
+const BGPNeighborsPage = adminPage('BGPNeighborsPage')
+const CommunityRulesPage = adminPage('CommunityRulesPage')
+const DashboardPage = adminPage('DashboardPage')
+const GeoIPLookupPage = adminPage('GeoIPLookupPage')
+const LoginPage = adminPage('LoginPage')
+const NodesPage = adminPage('NodesPage')
+const QuickQueriesPage = adminPage('QuickQueriesPage')
+const SettingsPage = adminPage('SettingsPage')
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, ready } = useAuth()
@@ -39,11 +46,11 @@ const router = createBrowserRouter([
   },
   {
     path: '/admin/login',
-    element: <LoginPage />,
+    element: <Suspense><LoginPage /></Suspense>,
   },
   {
     path: '/admin',
-    element: <RequireAuth><AdminLayout /></RequireAuth>,
+    element: <RequireAuth><Suspense><AdminLayout /></Suspense></RequireAuth>,
     children: [
       { index: true, element: <DashboardPage /> },
       { path: 'nodes', element: <NodesPage /> },

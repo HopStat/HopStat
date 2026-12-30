@@ -35,7 +35,25 @@ function loadSettingsSync(): Partial<AppearanceSettings> | null {
   }
 }
 
+/** Asks for the data the public page opens with while its script is still downloading. The
+ *  attributes have to match the later fetch, or the browser would ask twice. */
+function preloadPublicData() {
+  if (window.location.pathname.startsWith('/admin')) return
+  for (const [path, crossOrigin] of [
+    ['/settings', 'anonymous'],
+    ['/nodes', 'use-credentials'],
+  ]) {
+    const link = document.createElement('link')
+    link.rel = 'preload'
+    link.as = 'fetch'
+    link.crossOrigin = crossOrigin
+    link.href = `/api/v1${path}`
+    document.head.append(link)
+  }
+}
+
 export function runAppearanceBoot() {
+  preloadPublicData()
   const theme = getInitialTheme()
   applyThemeClass(theme)
 
@@ -55,6 +73,7 @@ export function runAppearanceBoot() {
         header_color: bootstrap.header_color,
         site_name: bootstrap.site_name ?? 'Looking Glass',
         site_description: bootstrap.site_description,
+        logo_path: bootstrap.logo_path,
       },
       theme,
     )
@@ -71,6 +90,7 @@ export function runAppearanceBoot() {
       header_color: settings.header_color,
       site_name: settings.site_name ?? 'Looking Glass',
       site_description: settings.site_description,
+      logo_path: settings.logo_path,
     },
     theme,
   )

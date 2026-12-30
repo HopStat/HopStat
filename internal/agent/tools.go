@@ -10,6 +10,7 @@ import (
 
 	"github.com/HopStat/HopStat/internal/domain"
 	"github.com/HopStat/HopStat/internal/parser"
+	"github.com/HopStat/HopStat/internal/probe"
 	"github.com/HopStat/HopStat/internal/target"
 )
 
@@ -90,7 +91,7 @@ func runPing(ctx context.Context, t string, count int) (*domain.PingResult, erro
 	if err != nil {
 		return nil, err
 	}
-	raw, err := runCommand(ctx, "ping", "-c", fmt.Sprint(count), "-W", "2", resolved)
+	raw, err := runCommand(ctx, "ping", probe.PingArgs(count, resolved)...)
 	p := &parser.GenericParser{}
 	if err != nil {
 		if raw == "" {
@@ -113,7 +114,7 @@ func runTraceroute(ctx context.Context, t string, maxHops int) (*domain.Tracerou
 	if err != nil {
 		return nil, err
 	}
-	raw, err := runCommand(ctx, "traceroute", "-m", fmt.Sprint(maxHops), "-w", "1", resolved)
+	raw, err := probe.Traceroute(ctx, maxHops, resolved, runCommand)
 	if err != nil && raw == "" {
 		return &domain.TracerouteResult{Raw: raw}, err
 	}

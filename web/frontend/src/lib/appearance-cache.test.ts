@@ -172,7 +172,15 @@ describe('cached site settings', () => {
   it('returns what was saved, with defaults for blank values', () => {
     expect(cachedSiteSettings()).toEqual({})
     saveAppearanceCache({ header_color: 'not a colour', site_name: '  ' }, 'light')
-    expect(cachedSiteSettings()).toEqual({ header_color: '#1e293b', site_name: 'Looking Glass', site_description: '' })
+    expect(cachedSiteSettings()).toEqual({ header_color: '#1e293b', site_name: 'Looking Glass', site_description: '', logo_path: '' })
+  })
+
+  it('reads a cache written before the logo was part of it', () => {
+    saveAppearanceCache({ header_color: '#445566', site_name: 'LG', logo_path: '/l.svg' }, 'light')
+    const { logo_path, ...old } = JSON.parse(localStorage.getItem(APPEARANCE_CACHE_KEY)!)
+    expect(logo_path).toBe('/l.svg')
+    localStorage.setItem(APPEARANCE_CACHE_KEY, JSON.stringify(old))
+    expect(cachedSiteSettings().logo_path).toBe('')
   })
 
   it('follows the system theme when none is stored', () => {

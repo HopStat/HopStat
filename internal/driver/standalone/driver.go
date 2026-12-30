@@ -15,6 +15,7 @@ import (
 	"github.com/HopStat/HopStat/internal/config"
 	"github.com/HopStat/HopStat/internal/domain"
 	"github.com/HopStat/HopStat/internal/parser"
+	"github.com/HopStat/HopStat/internal/probe"
 	targetpkg "github.com/HopStat/HopStat/internal/target"
 )
 
@@ -87,7 +88,7 @@ func (d *Driver) Ping(ctx context.Context, target string, count int) (*domain.Pi
 		return nil, targetError(err)
 	}
 
-	out, err := d.execOrStream(ctx, "ping", "-c", fmt.Sprint(count), "-W", "2", resolved)
+	out, err := d.execOrStream(ctx, "ping", probe.PingArgs(count, resolved)...)
 	if err != nil {
 		parsed, _ := d.parser.ParsePing(out)
 		if parsed.PacketsSent == 0 {
@@ -111,7 +112,7 @@ func (d *Driver) Traceroute(ctx context.Context, target string, maxHops int) (*d
 	}
 
 	// An interrupted or failed traceroute still reports the hops it reached.
-	out, _ := d.execOrStream(ctx, "traceroute", "-m", fmt.Sprint(maxHops), "-w", "1", resolved)
+	out, _ := probe.Traceroute(ctx, maxHops, resolved, d.execOrStream)
 	return d.parser.ParseTraceroute(out)
 }
 
